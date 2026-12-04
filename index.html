@@ -352,7 +352,7 @@
     }
   }
   if(typeof Phaser === 'undefined'){ document.getElementById('load-error').style.display='block'; return; }
-  const config={type:Phaser.AUTO,parent:'game',width:W,height:H,backgroundColor:'#26343a',scale:{mode:Phaser.Scale.FIT,autoCenter:Phaser.Scale.CENTER_BOTH},render:{antialias:true,pixelArt:false,roundPixels:false},scene:[MainScene]};
+  const config={type:Phaser.AUTO,parent:'game',width:W,height:H,backgroundColor:'#26343a',scale:{mode:Phaser.Scale.RESIZE,autoCenter:Phaser.Scale.CENTER_BOTH},render:{antialias:true,pixelArt:false,roundPixels:false},scene:[MainScene]};
   const game = new Phaser.Game(config);
 
   // Mobile-Browser melden nach dem ersten Drehen die neue Fenstergröße gelegentlich verzögert.
