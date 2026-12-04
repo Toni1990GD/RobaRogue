@@ -344,8 +344,8 @@
   // Mobile-Browser melden nach dem ersten Drehen die neue Fenstergröße gelegentlich verzögert.
   // Mehrere Resize-Signale stellen sicher, dass Canvas, Kamera und Touch-UI nachziehen.
   const syncViewport = () => {
-    const width = Math.max(1, Math.round(window.visualViewport?.width || window.innerWidth));
-    const height = Math.max(1, Math.round(window.visualViewport?.height || window.innerHeight));
+    const width = window.innerWidth;
+    const height = window.innerHeight;
     game.scale.resize(width, height);
     game.scale.refresh();
   };
