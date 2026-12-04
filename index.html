@@ -223,30 +223,20 @@
         const px = pointer.x;
         const py = pointer.y;
 
-        alert(
-        "px=" + Math.round(px) +
-        "\npy=" + Math.round(py) +
-        "\nscaleW=" + Math.round(this.scale.width) +
-        "\ninnerW=" + Math.round(window.innerWidth)
-);
-
     this.joy.centerX = px;
     this.joy.centerY = py;
 
     this.joyBase.setPosition(px, py);
+    this.joyBase.setFillStyle(0xff0000, 1);
      console.log(
      "joyBase",
      this.joyBase.x,
      this.joyBase.y
-);
-alert(
-    "px=" + px +
-    "\njoyX=" + this.joyBase.x +
-    "\npy=" + py +
-    "\njoyY=" + this.joyBase.y
-);
+    );
+
     console.log("touch", px, py, "base", this.joyBase.x, this.joyBase.y);
     this.joyKnob.setPosition(px, py);
+    this.joyKnob.setFillStyle(0x00ff00, 1);
 
         this.joyBase.setVisible(true);
         this.joyKnob.setVisible(true);
