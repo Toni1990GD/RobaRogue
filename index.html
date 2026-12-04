@@ -165,7 +165,10 @@
         this.joyBase,
         this.joyKnob
     ]);
-
+    this.touchUI.setPosition(
+    -this.cameras.main.scrollX,
+    -this.cameras.main.scrollY
+);
     this.attackBtn=this.add.circle(
         0,0,
         40,
@@ -227,7 +230,6 @@
     this.joy.centerY = py;
 
     this.joyBase.setPosition(px, py);
-    this.joyBase.setFillStyle(0xff0000, 1);
      console.log(
      "joyBase",
      this.joyBase.x,
@@ -236,7 +238,6 @@
 
     console.log("touch", px, py, "base", this.joyBase.x, this.joyBase.y);
     this.joyKnob.setPosition(px, py);
-    this.joyKnob.setFillStyle(0x00ff00, 1);
 
         this.joyBase.setVisible(true);
         this.joyKnob.setVisible(true);
@@ -317,6 +318,10 @@
 }
 
     update(_,delta) {
+        this.touchUI.setPosition(
+          -this.cameras.main.scrollX,
+          -this.cameras.main.scrollY
+      );
       const dt=Math.min(delta/1000,0.04); let dx=0,dy=0;
       if(this.keys.A.isDown||this.keys.LEFT.isDown)dx-=1;if(this.keys.D.isDown||this.keys.RIGHT.isDown)dx+=1;
       if(this.keys.W.isDown||this.keys.UP.isDown)dy-=1;if(this.keys.S.isDown||this.keys.DOWN.isDown)dy+=1;
