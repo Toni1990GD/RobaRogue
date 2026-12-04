@@ -234,12 +234,17 @@
     this.joy.centerY = py;
 
     this.joyBase.setPosition(px, py);
-    alert(
-    "x=" + Math.round(px) +
-    " y=" + Math.round(py) +
-     " scaleW=" + this.scale.width +
-     " clientW=" + window.innerWidth
-    );
+     console.log(
+     "joyBase",
+     this.joyBase.x,
+     this.joyBase.y
+);
+alert(
+    "px=" + px +
+    "\njoyX=" + this.joyBase.x +
+    "\npy=" + py +
+    "\njoyY=" + this.joyBase.y
+);
     console.log("touch", px, py, "base", this.joyBase.x, this.joyBase.y);
     this.joyKnob.setPosition(px, py);
 
