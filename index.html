@@ -223,14 +223,16 @@
         const px = pointer.x;
         const py = pointer.y;
 
+        alert(
+        "px=" + Math.round(px) +
+        "\npy=" + Math.round(py) +
+        "\nscaleW=" + Math.round(this.scale.width) +
+        "\ninnerW=" + Math.round(window.innerWidth)
+);
+
     this.joy.centerX = px;
     this.joy.centerY = py;
-    alert(
-    "px=" + Math.round(px) +
-    "\npy=" + Math.round(py) +
-    "\nrect.left=" + rect.left +
-    "\nrect.width=" + Math.round(rect.width)
-    ); 
+
     this.joyBase.setPosition(px, py);
     alert(
     "x=" + Math.round(px) +
