@@ -225,7 +225,12 @@
 
     this.joy.centerX = px;
     this.joy.centerY = py;
-
+    alert(
+    "px=" + Math.round(px) +
+    "\npy=" + Math.round(py) +
+    "\nrect.left=" + rect.left +
+    "\nrect.width=" + Math.round(rect.width)
+    ); 
     this.joyBase.setPosition(px, py);
     alert(
     "x=" + Math.round(px) +
