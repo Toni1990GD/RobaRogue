@@ -44,7 +44,7 @@
       this.keys = this.input.keyboard.addKeys('W,A,S,D,UP,DOWN,LEFT,RIGHT,SHIFT');
       this.makeTouchControls();
       this.add.text(18, 18, 'ROBAROGUE  /  SCRAP HAPPENS!', { fontFamily:'Arial', fontSize:'17px', fontStyle:'bold', color:'#f7c75b', stroke:'#17212b', strokeThickness:4 }).setScrollFactor(0).setDepth(100);
-      this.add.text(18, 43, 'PROTOTYPE 0.4  ·  MOBILE FIXES', { fontFamily:'Arial', fontSize:'10px', color:'#d5e0e5', stroke:'#17212b', strokeThickness:3 }).setScrollFactor(0).setDepth(100);
+      this.add.text(18, 43, 'PROTOTYPE 0.4  ·  TEST FIXES', { fontFamily:'Arial', fontSize:'10px', color:'#d5e0e5', stroke:'#17212b', strokeThickness:3 }).setScrollFactor(0).setDepth(100);
       this.scale.on('resize', size => {
         this.updateCameraZoom(size.width, size.height);
       });
@@ -227,6 +227,7 @@
     this.joy.centerY = py;
 
     this.joyBase.setPosition(px, py);
+    console.log("touch", px, py, "base", this.joyBase.x, this.joyBase.y);
     this.joyKnob.setPosition(px, py);
 
         this.joyBase.setVisible(true);
