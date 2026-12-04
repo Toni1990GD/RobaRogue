@@ -220,18 +220,21 @@
         this.joy.active=true;
         this.joy.id=pointer.id;
 
-        this.joy.centerX=pointer.x;
-        this.joy.centerY=pointer.y;
+        const rect = this.game.canvas.getBoundingClientRect();
 
-        this.joyBase.setPosition(
-            pointer.x,
-            pointer.y
-        );
+        const px =
+        (pointer.event.clientX - rect.left) *
+        (this.scale.width / rect.width);
 
-        this.joyKnob.setPosition(
-            pointer.x,
-            pointer.y
-        );
+        const py =
+        (pointer.event.clientY - rect.top) *
+        (this.scale.height / rect.height);
+
+    this.joy.centerX = px;
+    this.joy.centerY = py;
+
+    this.joyBase.setPosition(px, py);
+    this.joyKnob.setPosition(px, py);
 
         this.joyBase.setVisible(true);
         this.joyKnob.setVisible(true);
@@ -245,11 +248,21 @@
         if(pointer.id!==this.joy.id)
             return;
 
+        const rect = this.game.canvas.getBoundingClientRect();
+
+        const px =
+            (pointer.event.clientX - rect.left) *
+            (this.scale.width / rect.width);
+
+        const py =
+            (pointer.event.clientY - rect.top) *
+            (this.scale.height / rect.height);
+
         let dx =
-            pointer.x - this.joy.centerX;
+        px - this.joy.centerX;
 
         let dy =
-            pointer.y - this.joy.centerY;
+        py - this.joy.centerY;
 
         const distance =
             Math.hypot(dx,dy);
@@ -339,7 +352,7 @@
     }
   }
   if(typeof Phaser === 'undefined'){ document.getElementById('load-error').style.display='block'; return; }
-  const config={type:Phaser.AUTO,parent:'game',width:W,height:H,backgroundColor:'#26343a',scale:{mode:Phaser.Scale.RESIZE,autoCenter:Phaser.Scale.CENTER_BOTH},render:{antialias:true,pixelArt:false,roundPixels:false},scene:[MainScene]};
+  const config={type:Phaser.AUTO,parent:'game',width:W,height:H,backgroundColor:'#26343a',scale:{mode:Phaser.Scale.FIT,autoCenter:Phaser.Scale.CENTER_BOTH},render:{antialias:true,pixelArt:false,roundPixels:false},scene:[MainScene]};
   const game = new Phaser.Game(config);
 
   // Mobile-Browser melden nach dem ersten Drehen die neue Fenstergröße gelegentlich verzögert.
