@@ -220,15 +220,8 @@
         this.joy.active=true;
         this.joy.id=pointer.id;
 
-        const rect = this.game.canvas.getBoundingClientRect();
-
-        const px =
-        (pointer.event.clientX - rect.left) *
-        (this.scale.width / rect.width);
-
-        const py =
-        (pointer.event.clientY - rect.top) *
-        (this.scale.height / rect.height);
+        const px = pointer.x;
+        const py = pointer.y;
 
     this.joy.centerX = px;
     this.joy.centerY = py;
@@ -248,15 +241,8 @@
         if(pointer.id!==this.joy.id)
             return;
 
-        const rect = this.game.canvas.getBoundingClientRect();
-
-        const px =
-            (pointer.event.clientX - rect.left) *
-            (this.scale.width / rect.width);
-
-        const py =
-            (pointer.event.clientY - rect.top) *
-            (this.scale.height / rect.height);
+        const px = pointer.x;
+        const py = pointer.y;
 
         let dx =
         px - this.joy.centerX;
