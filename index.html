@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#17212b">
-<title>RobaRogue – Scrap Happens! | Prototype 0.3</title>
+<title>RobaRogue – Scrap Happens! | Prototype 0.4</title>
 <style>
   :root { color-scheme: dark; }
   * { box-sizing: border-box; }
@@ -13,7 +13,9 @@
   #game canvas { display:block; width:100%; height:100%; object-fit:contain; }
   #hint { position:fixed; left:12px; top:10px; z-index:5; color:#dce7ed; background:#101820c9; border:1px solid #ffffff22; border-radius:10px; padding:7px 10px; font-size:12px; pointer-events:none; }
   #rotate { display:none; position:fixed; inset:0; z-index:10; background:#17212b; color:#fff; align-items:center; justify-content:center; text-align:center; padding:28px; }
-  @media (orientation:portrait) and (max-width: 700px) { #rotate { display:flex; } }
+  /* Entscheidend ist das tatsächliche Seitenverhältnis des sichtbaren Browserfensters,
+     nicht die teils verzögert aktualisierte Orientation-Angabe des Smartphones. */
+  @media (max-width: 700px) and (max-aspect-ratio: 1/1) { #rotate { display:flex; } }
 </style>
 </head>
 <body>
@@ -38,12 +40,20 @@
       this.playerView = this.add.container(0,0);
       this.drawViso(this.playerView);
       this.cameras.main.startFollow(this.playerView, true, 0.10, 0.10);
-      this.cameras.main.setZoom(this.scale.width < 700 ? 0.82 : 1.0);
+      this.updateCameraZoom(this.scale.width, this.scale.height);
       this.keys = this.input.keyboard.addKeys('W,A,S,D,UP,DOWN,LEFT,RIGHT,SHIFT');
       this.makeTouchControls();
       this.add.text(18, 18, 'ROBAROGUE  /  SCRAP HAPPENS!', { fontFamily:'Arial', fontSize:'17px', fontStyle:'bold', color:'#f7c75b', stroke:'#17212b', strokeThickness:4 }).setScrollFactor(0).setDepth(100);
-      this.add.text(18, 43, 'PROTOTYPE 0.3  ·  STARTUP FIX', { fontFamily:'Arial', fontSize:'10px', color:'#d5e0e5', stroke:'#17212b', strokeThickness:3 }).setScrollFactor(0).setDepth(100);
-      this.scale.on('resize', size => { this.cameras.main.setZoom(size.width < 700 ? 0.82 : 1.0); });
+      this.add.text(18, 43, 'PROTOTYPE 0.4  ·  MOBILE FIXES', { fontFamily:'Arial', fontSize:'10px', color:'#d5e0e5', stroke:'#17212b', strokeThickness:3 }).setScrollFactor(0).setDepth(100);
+      this.scale.on('resize', size => {
+        this.updateCameraZoom(size.width, size.height);
+      });
+    }
+    updateCameraZoom(width, height) {
+      // Auf Smartphones deutlich weiter herauszoomen, damit mehr Fabrik sichtbar ist.
+      const shortSide = Math.min(width, height);
+      const zoom = shortSide < 500 ? 0.62 : (shortSide < 700 ? 0.72 : (width < 900 ? 0.85 : 1.0));
+      this.cameras.main.setZoom(zoom);
     }
     iso(x,y) { return project(x,y); }
     drawFloor() {
@@ -121,14 +131,27 @@
       this.attackBtn=this.add.circle(0,0,34,0xd18a48,0.8).setStrokeStyle(3,0xffe1a5,0.8).setScrollFactor(0).setDepth(200);
       this.add.text(0,0,'KABEL',{fontSize:'10px',fontStyle:'bold',color:'#172329'}).setOrigin(0.5).setScrollFactor(0).setDepth(201).setData('attackLabel',true);
       this.attackLabel=this.children.list[this.children.list.length-1];
-      const place=()=>{ const w=this.scale.width,h=this.scale.height; this.joyBase.setPosition(92,h-91); this.joyKnob.setPosition(92,h-91); this.attackBtn.setPosition(w-86,h-88); this.attackLabel.setPosition(w-86,h-88); };
+      const place=()=>{
+        const w=this.scale.width,h=this.scale.height;
+        this.joy.homeX=92; this.joy.homeY=h-91;
+        this.joyBase.setPosition(this.joy.homeX,this.joy.homeY);
+        this.joyKnob.setPosition(this.joy.homeX,this.joy.homeY);
+        this.attackBtn.setPosition(w-86,h-88);
+        this.attackLabel.setPosition(w-86,h-88);
+      };
       place(); this.scale.on('resize',place);
       this.input.on('pointerdown',p=>{
-        if(p.x < this.scale.width*0.48 && p.y > this.scale.height*0.48){this.joy.active=true;this.joy.id=p.id;this.updateJoy(p);}
+        if(!this.joy.active && p.x < this.scale.width*0.52 && p.y > this.scale.height*0.42){
+          this.joy.active=true; this.joy.id=p.id;
+          // Floating joystick: Der Mittelpunkt wird direkt unter dem Finger platziert.
+          this.joyBase.setPosition(p.x,p.y);
+          this.joyKnob.setPosition(p.x,p.y);
+          this.updateJoy(p);
+        }
       });
       this.input.on('pointermove',p=>{if(this.joy.active && p.id===this.joy.id)this.updateJoy(p);});
-      this.input.on('pointerup',p=>{if(this.joy.active && p.id===this.joy.id){this.joy.active=false;this.joy.dx=0;this.joy.dy=0;this.joyKnob.setPosition(this.joyBase.x,this.joyBase.y);}});
-      this.input.on('pointerupoutside',p=>{if(this.joy.active && p.id===this.joy.id){this.joy.active=false;this.joy.dx=0;this.joy.dy=0;this.joyKnob.setPosition(this.joyBase.x,this.joyBase.y);}});
+      this.input.on('pointerup',p=>{if(this.joy.active && p.id===this.joy.id){this.joy.active=false;this.joy.dx=0;this.joy.dy=0;this.joyBase.setPosition(this.joy.homeX,this.joy.homeY);this.joyKnob.setPosition(this.joy.homeX,this.joy.homeY);}});
+      this.input.on('pointerupoutside',p=>{if(this.joy.active && p.id===this.joy.id){this.joy.active=false;this.joy.dx=0;this.joy.dy=0;this.joyBase.setPosition(this.joy.homeX,this.joy.homeY);this.joyKnob.setPosition(this.joy.homeX,this.joy.homeY);}});
     }
     updateJoy(p){const dx=p.x-this.joyBase.x,dy=p.y-this.joyBase.y,len=Math.max(1,Math.hypot(dx,dy)),m=Math.min(34,len);this.joy.dx=dx/len*(m/34);this.joy.dy=dy/len*(m/34);this.joyKnob.setPosition(this.joyBase.x+dx/len*m,this.joyBase.y+dy/len*m);}
     update(_,delta) {
@@ -160,7 +183,26 @@
   }
   if(typeof Phaser === 'undefined'){ document.getElementById('load-error').style.display='block'; return; }
   const config={type:Phaser.AUTO,parent:'game',width:W,height:H,backgroundColor:'#26343a',scale:{mode:Phaser.Scale.RESIZE,autoCenter:Phaser.Scale.CENTER_BOTH},render:{antialias:true,pixelArt:false,roundPixels:false},scene:[MainScene]};
-  new Phaser.Game(config);
+  const game = new Phaser.Game(config);
+
+  // Mobile-Browser melden nach dem ersten Drehen die neue Fenstergröße gelegentlich verzögert.
+  // Mehrere Resize-Signale stellen sicher, dass Canvas, Kamera und Touch-UI nachziehen.
+  const syncViewport = () => {
+    const width = Math.max(1, Math.round(window.visualViewport?.width || window.innerWidth));
+    const height = Math.max(1, Math.round(window.visualViewport?.height || window.innerHeight));
+    game.scale.resize(width, height);
+    game.scale.refresh();
+  };
+  window.addEventListener('resize', syncViewport, { passive:true });
+  window.addEventListener('orientationchange', () => {
+    requestAnimationFrame(() => requestAnimationFrame(syncViewport));
+    setTimeout(syncViewport, 250);
+    setTimeout(syncViewport, 700);
+  }, { passive:true });
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', syncViewport, { passive:true });
+  }
+  requestAnimationFrame(syncViewport);
 })();
 </script>
 </body>
