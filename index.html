@@ -144,8 +144,10 @@
         if(!this.joy.active && p.x < this.scale.width*0.52 && p.y > this.scale.height*0.42){
           this.joy.active=true; this.joy.id=p.id;
           // Floating joystick: Der Mittelpunkt wird direkt unter dem Finger platziert.
-          this.joyBase.setPosition(p.x,p.y);
-          this.joyKnob.setPosition(p.x,p.y);
+          const px = p.position.x;
+          const py = p.position.y;
+          this.joyBase.setPosition(px, py);
+          this.joyKnob.setPosition(px, py);
           this.updateJoy(p);
         }
       });
@@ -153,7 +155,7 @@
       this.input.on('pointerup',p=>{if(this.joy.active && p.id===this.joy.id){this.joy.active=false;this.joy.dx=0;this.joy.dy=0;this.joyBase.setPosition(this.joy.homeX,this.joy.homeY);this.joyKnob.setPosition(this.joy.homeX,this.joy.homeY);}});
       this.input.on('pointerupoutside',p=>{if(this.joy.active && p.id===this.joy.id){this.joy.active=false;this.joy.dx=0;this.joy.dy=0;this.joyBase.setPosition(this.joy.homeX,this.joy.homeY);this.joyKnob.setPosition(this.joy.homeX,this.joy.homeY);}});
     }
-    updateJoy(p){const dx=p.x-this.joyBase.x,dy=p.y-this.joyBase.y,len=Math.max(1,Math.hypot(dx,dy)),m=Math.min(34,len);this.joy.dx=dx/len*(m/34);this.joy.dy=dy/len*(m/34);this.joyKnob.setPosition(this.joyBase.x+dx/len*m,this.joyBase.y+dy/len*m);}
+    updateJoy(p){const dx=p.position.x-this.joyBase.x,dy=p.position.y-this.joyBase.y,len=Math.max(1,Math.hypot(dx,dy)),m=Math.min(34,len);this.joy.dx=dx/len*(m/34);this.joy.dy=dy/len*(m/34);this.joyKnob.setPosition(this.joyBase.x+dx/len*m,this.joyBase.y+dy/len*m);}
     update(_,delta) {
       const dt=Math.min(delta/1000,0.04); let dx=0,dy=0;
       if(this.keys.A.isDown||this.keys.LEFT.isDown)dx-=1;if(this.keys.D.isDown||this.keys.RIGHT.isDown)dx+=1;
