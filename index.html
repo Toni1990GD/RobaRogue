@@ -160,15 +160,18 @@
     }
   }
 
+    
     makeTouchControls() {
-      this.touchUI=this.add.container(0,0).setScrollFactor(0).setDepth(200);
+      this.touchUI = this.add.container(0, 0)
+        .setScrollFactor(0)
+        .setDepth(200);
 
-      // Temporäre Zoom-Testbuttons
-      this.zoomTest = this.add.text(0, 0, 'ZOOM  -   +', {
-        fontSize: '18px',
+      // Zoombutton: nur Minus und Plus
+      this.zoomTest = this.add.text(0, 0, '−   +', {
+        fontSize: '22px',
         color: '#ffffff',
         backgroundColor: '#263746',
-        padding: { x: 12, y: 10 }
+        padding: { x: 12, y: 7 }
       })
       .setScrollFactor(0)
       .setDepth(210)
@@ -178,36 +181,58 @@
         const camera = this.cameras.main;
 
         if (localX < this.zoomTest.width / 2) {
+          // Herauszoomen
           camera.setZoom(Math.max(0.5, camera.zoom - 0.1));
         } else {
+          // Heranzoomen
           camera.setZoom(Math.min(1.5, camera.zoom + 0.1));
         }
-
-        place();
       });
 
-      this.joyBase=this.add.circle(92,0,48,0x0b141a,0.45).setStrokeStyle(3,0xffffff,0.28).setScrollFactor(0).setDepth(200);
-      this.joyKnob=this.add.circle(92,0,21,0xc9e0dc,0.65).setStrokeStyle(2,0xffffff,0.5).setScrollFactor(0).setDepth(201);
-      this.touchUI.add([this.joyBase,this.joyKnob]);
-      this.attackBtn=this.add.circle(0,0,34,0xd18a48,0.8).setStrokeStyle(3,0xffe1a5,0.8).setScrollFactor(0).setDepth(200);
-      this.add.text(0,0,'KABEL',{fontSize:'10px',fontStyle:'bold',color:'#172329'}).setOrigin(0.5).setScrollFactor(0).setDepth(201).setData('attackLabel',true);
-      this.attackLabel=this.children.list[this.children.list.length-1];
-      // Vollbild-Button
-      this.fullscreenBtn = this.add.text(0,0,'⛶',{
-        fontSize:'30px',
-        color:'#ffffff',
-        backgroundColor:'#263840',
-        padding:{left:9,right:9,top:3,bottom:3}
+      // Joystick
+      this.joyBase = this.add.circle(
+        92, 0, 48, 0x0b141a, 0.45
+      ).setStrokeStyle(3, 0xffffff, 0.28);
+
+      this.joyKnob = this.add.circle(
+        92, 0, 21, 0xc9e0dc, 0.65
+      ).setStrokeStyle(2, 0xffffff, 0.5);
+
+      this.touchUI.add([
+        this.joyBase,
+        this.joyKnob
+      ]);
+
+      // Angriffsbutton
+      this.attackBtn = this.add.circle(
+        0, 0, 34, 0xd18a48, 0.8
+      ).setStrokeStyle(3, 0xffe1a5, 0.8);
+
+      this.attackLabel = this.add.text(
+        0, 0, 'KABEL',
+        {
+          fontSize: '10px',
+          fontStyle: 'bold',
+          color: '#172329'
+        }
+      )
+      .setOrigin(0.5);
+
+      // Vollbildbutton
+      this.fullscreenBtn = this.add.text(0, 0, '⛶', {
+        fontSize: '30px',
+        color: '#ffffff',
+        backgroundColor: '#263840',
+        padding: { left: 9, right: 9, top: 3, bottom: 3 }
       })
       .setOrigin(0.5)
-      .setScrollFactor(0)
-      .setDepth(210)
       .setInteractive();
 
-      this.fullscreenBtn.on('pointerdown',()=>{
+      this.fullscreenBtn.on('pointerdown', () => {
         this.toggleFullscreen();
       });
-      // Alle HUD-Elemente in den gemeinsamen UI-Container verschieben
+
+      // Alle HUD-Elemente zusammenfassen
       this.touchUI.add([
         this.zoomTest,
         this.attackBtn,
@@ -215,10 +240,10 @@
         this.fullscreenBtn
       ]);
 
-      // Auch den Spieltitel in den UI-Container verschieben
       if (this.titleText) {
         this.touchUI.add(this.titleText);
       }
+
       // Separate Kamera für die Benutzeroberfläche
       this.uiCamera = this.cameras.add(
         0,
@@ -230,7 +255,7 @@
       this.uiCamera.setZoom(1);
       this.uiCamera.setScroll(0, 0);
 
-      // Hauptkamera zeichnet keine UI
+      // Hauptkamera zeichnet keine Benutzeroberfläche
       this.cameras.main.ignore(this.touchUI);
 
       // UI-Kamera zeichnet keine Spielwelt
@@ -238,15 +263,13 @@
         this.children.list.filter(obj => obj !== this.touchUI)
       );
 
-      // Auf Änderungen des Vollbildstatus reagieren
+      // Vollbildstatus überwachen
       document.addEventListener('fullscreenchange', () => {
-
-       if (document.fullscreenElement) {
+        if (document.fullscreenElement) {
           this.fullscreenBtn.setText('⤢');
         } else {
           this.fullscreenBtn.setText('⛶');
 
-          // Querformat-Sperre wieder freigeben
           if (
             screen.orientation &&
             typeof screen.orientation.unlock === 'function'
@@ -255,14 +278,10 @@
           }
         }
 
-        // Spielfläche aktualisieren
         this.scale.refresh();
       });
 
-
-      
-
-      
+      // Positionierung aller HUD-Elemente
       const place = () => {
         const w = this.scale.width;
         const h = this.scale.height;
@@ -272,41 +291,20 @@
           w > h;
 
         if (mobile) {
-          // Smartphone: Positionen relativ zu den Bildschirmrändern
-          const leftOffset = 60;
-          const rightOffset = 60;
-          const bottomOffset = 60;
-          const topOffset = 18;
+          // Smartphone: Joystick links unten
+          this.joy.homeX = 60;
+          this.joy.homeY = h - 60;
 
-          // Zoom-Testbutton vorübergehend oben mittig
-          this.zoomTest.setPosition(
-            w / 2 - this.zoomTest.width / 2,
-            15
-          );
+          // Zoom und Vollbild nebeneinander oben rechts
+          this.zoomTest.setPosition(w - 145, 5);
+          this.fullscreenBtn.setPosition(w - 30, 25);
 
-          // Joystick links unten
-          this.joy.homeX = leftOffset;
-          this.joy.homeY = h - bottomOffset;
-
-          // Angriffsbutton rechts unten
-          this.attackBtn.setPosition(
-            w - rightOffset,
-            h - bottomOffset
-          );
-
-          this.attackLabel.setPosition(
-            w - rightOffset,
-            h - bottomOffset
-          );
-
-          // Vollbild rechts oben
-          this.fullscreenBtn.setPosition(
-            w - 35 * compensation,
-            topOffset
-          );
+          // Angriff rechts unten
+          this.attackBtn.setPosition(w - 60, h - 60);
+          this.attackLabel.setPosition(w - 60, h - 60);
 
         } else {
-          // PC: bisherige Positionen beibehalten
+          // PC: bisherige Positionen
           this.joy.homeX = 92;
           this.joy.homeY = h - 91;
 
@@ -314,6 +312,7 @@
           this.attackLabel.setPosition(w - 86, h - 88);
 
           this.fullscreenBtn.setPosition(w - 18, 18);
+          this.zoomTest.setPosition(w - 132, 1);
         }
 
         this.joyBase.setPosition(
@@ -327,9 +326,10 @@
         );
       };
 
-
+      // Direkt beim Start positionieren
       place();
 
+      // Bei Bildschirmgrößenänderungen aktualisieren
       this.scale.on('resize', () => {
         this.uiCamera.setViewport(
           0,
@@ -340,22 +340,53 @@
 
         place();
       });
-            this.input.on('pointerdown',p=>{
-        if(!this.joy.active && p.x < this.scale.width*0.52 && p.y > this.scale.height*0.42){
-          this.joy.active=true;
-          this.joy.id=p.id;
 
-          const ui = this.pointerToUi(p.x,p.y);
+      // Joystick-Steuerung
+      this.input.on('pointerdown', p => {
+        if (
+          !this.joy.active &&
+          p.x < this.scale.width * 0.52 &&
+          p.y > this.scale.height * 0.42
+        ) {
+          this.joy.active = true;
+          this.joy.id = p.id;
 
-          this.joyBase.setPosition(ui.x,ui.y);
-          this.joyKnob.setPosition(ui.x,ui.y);
+          const ui = this.pointerToUi(p.x, p.y);
+
+          this.joyBase.setPosition(ui.x, ui.y);
+          this.joyKnob.setPosition(ui.x, ui.y);
 
           this.updateJoy(p);
         }
       });
-      this.input.on('pointermove',p=>{if(this.joy.active && p.id===this.joy.id)this.updateJoy(p);});
-      this.input.on('pointerup',p=>{if(this.joy.active && p.id===this.joy.id){this.joy.active=false;this.joy.dx=0;this.joy.dy=0;this.joyBase.setPosition(this.joy.homeX,this.joy.homeY);this.joyKnob.setPosition(this.joy.homeX,this.joy.homeY);}});
-      this.input.on('pointerupoutside',p=>{if(this.joy.active && p.id===this.joy.id){this.joy.active=false;this.joy.dx=0;this.joy.dy=0;this.joyBase.setPosition(this.joy.homeX,this.joy.homeY);this.joyKnob.setPosition(this.joy.homeX,this.joy.homeY);}});
+
+      this.input.on('pointermove', p => {
+        if (this.joy.active && p.id === this.joy.id) {
+          this.updateJoy(p);
+        }
+      });
+
+      this.input.on('pointerup', p => {
+        if (this.joy.active && p.id === this.joy.id) {
+          this.joy.active = false;
+          this.joy.dx = 0;
+          this.joy.dy = 0;
+
+          this.joyBase.setPosition(this.joy.homeX, this.joy.homeY);
+          this.joyKnob.setPosition(this.joy.homeX, this.joy.homeY);
+        }
+      });
+
+      this.input.on('pointerupoutside', p => {
+        if (this.joy.active && p.id === this.joy.id) {
+          this.joy.active = false;
+          this.joy.dx = 0;
+          this.joy.dy = 0;
+
+          this.joyBase.setPosition(this.joy.homeX, this.joy.homeY);
+          this.joyKnob.setPosition(this.joy.homeX, this.joy.homeY);
+        }
+      });
     }
 
     updateJoy(p){
