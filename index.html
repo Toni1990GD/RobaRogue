@@ -10,7 +10,7 @@
   * { box-sizing: border-box; }
   html, body { margin:0; width:100%; height:100%; overflow:hidden; background:#17212b; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; touch-action:none; }
   #game { width:100%; height:100%; display:flex; align-items:center; justify-content:center; }
-  #game canvas { display:block; }
+  #game canvas { display:block; width:100%; height:100%; object-fit:contain; }
   #hint { position:fixed; left:12px; top:10px; z-index:5; color:#dce7ed; background:#101820c9; border:1px solid #ffffff22; border-radius:10px; padding:7px 10px; font-size:12px; pointer-events:none; }
   #rotate { display:none; position:fixed; inset:0; z-index:10; background:#17212b; color:#fff; align-items:center; justify-content:center; text-align:center; padding:28px; }
   /* Entscheidend ist das tatsächliche Seitenverhältnis des sichtbaren Browserfensters,
@@ -124,211 +124,41 @@
       const label=this.add.text(0,2,'VISO',{fontSize:'9px',fontStyle:'bold',color:'#26343a'}).setOrigin(0.5); c.add(label);
     }
     makeTouchControls() {
-
-    this.joy = {
-        active:false,
-        id:null,
-        centerX:0,
-        centerY:0,
-        dx:0,
-        dy:0,
-        strength:0,
-        radius:70,
-        deadzone:12
-    };
-
-    this.input.addPointer(3);
-
-    this.touchUI=this.add.container(0,0)
-        .setScrollFactor(0)
-        .setDepth(300);
-
-    this.joyBase=this.add.circle(
-        0,0,
-        this.joy.radius,
-        0x0b141a,
-        0.35
-    )
-    .setStrokeStyle(4,0xffffff,0.25)
-    .setVisible(false);
-
-    this.joyKnob=this.add.circle(
-        0,0,
-        26,
-        0xc9e0dc,
-        0.85
-    )
-    .setStrokeStyle(3,0xffffff,0.45)
-    .setVisible(false);
-
-    this.touchUI.add([
-        this.joyBase,
-        this.joyKnob
-    ]);
-
-    this.attackBtn=this.add.circle(
-        0,0,
-        40,
-        0xd18a48,
-        0.85
-    )
-    .setStrokeStyle(4,0xffe1a5,0.8)
-    .setScrollFactor(0)
-    .setDepth(300);
-
-    this.attackLabel=this.add.text(
-        0,
-        0,
-        'KABEL',
-        {
-            fontSize:'10px',
-            fontStyle:'bold',
-            color:'#172329'
+      this.touchUI=this.add.container(0,0).setScrollFactor(0).setDepth(200);
+      this.joyBase=this.add.circle(92,0,48,0x0b141a,0.45).setStrokeStyle(3,0xffffff,0.28).setScrollFactor(0).setDepth(200);
+      this.joyKnob=this.add.circle(92,0,21,0xc9e0dc,0.65).setStrokeStyle(2,0xffffff,0.5).setScrollFactor(0).setDepth(201);
+      this.touchUI.add([this.joyBase,this.joyKnob]);
+      this.attackBtn=this.add.circle(0,0,34,0xd18a48,0.8).setStrokeStyle(3,0xffe1a5,0.8).setScrollFactor(0).setDepth(200);
+      this.add.text(0,0,'KABEL',{fontSize:'10px',fontStyle:'bold',color:'#172329'}).setOrigin(0.5).setScrollFactor(0).setDepth(201).setData('attackLabel',true);
+      this.attackLabel=this.children.list[this.children.list.length-1];
+      const place=()=>{
+        const w=this.scale.width,h=this.scale.height;
+        this.joy.homeX=92; this.joy.homeY=h-91;
+        this.joyBase.setPosition(this.joy.homeX,this.joy.homeY);
+        this.joyKnob.setPosition(this.joy.homeX,this.joy.homeY);
+        this.attackBtn.setPosition(w-86,h-88);
+        this.attackLabel.setPosition(w-86,h-88);
+      };
+      place(); this.scale.on('resize',place);
+      this.input.on('pointerdown',p=>{
+        if(!this.joy.active && p.x < this.scale.width*0.52 && p.y > this.scale.height*0.42){
+          this.joy.active=true; this.joy.id=p.id;
+          // Floating joystick: Der Mittelpunkt wird direkt unter dem Finger platziert.
+          this.joyBase.setPosition(p.x,p.y);
+          this.joyKnob.setPosition(p.x,p.y);
+          this.updateJoy(p);
         }
-    )
-    .setOrigin(0.5)
-    .setScrollFactor(0)
-    .setDepth(301);
-
-    const place = () => {
-
-        const w=this.scale.width;
-        const h=this.scale.height;
-
-        this.attackBtn.setPosition(
-            w-90,
-            h-90
-        );
-
-        this.attackLabel.setPosition(
-            w-90,
-            h-90
-        );
-    };
-
-    place();
-    this.scale.on('resize',place);
-
-    this.input.on('pointerdown',pointer=>{
-
-        if(pointer.x > this.scale.width*0.55)
-            return;
-
-        if(this.joy.active)
-            return;
-
-        this.joy.active=true;
-        this.joy.id=pointer.id;
-
-        const rect = this.game.canvas.getBoundingClientRect();
-
-        const px =
-        (pointer.event.clientX - rect.left) *
-        (this.scale.width / rect.width);
-
-        const py =
-        (pointer.event.clientY - rect.top) *
-        (this.scale.height / rect.height);
-
-    this.joy.centerX = px;
-    this.joy.centerY = py;
-
-    this.joyBase.setPosition(px, py);
-    this.joyKnob.setPosition(px, py);
-
-        this.joyBase.setVisible(true);
-        this.joyKnob.setVisible(true);
-    });
-
-    this.input.on('pointermove',pointer=>{
-
-        if(!this.joy.active)
-            return;
-
-        if(pointer.id!==this.joy.id)
-            return;
-
-        const rect = this.game.canvas.getBoundingClientRect();
-
-        const px =
-            (pointer.event.clientX - rect.left) *
-            (this.scale.width / rect.width);
-
-        const py =
-            (pointer.event.clientY - rect.top) *
-            (this.scale.height / rect.height);
-
-        let dx =
-        px - this.joy.centerX;
-
-        let dy =
-        py - this.joy.centerY;
-
-        const distance =
-            Math.hypot(dx,dy);
-
-        if(distance < this.joy.deadzone){
-
-            this.joy.dx = 0;
-            this.joy.dy = 0;
-            this.joy.strength = 0;
-
-            this.joyKnob.setPosition(
-                this.joy.centerX,
-                this.joy.centerY
-            );
-
-            return;
-        }
-
-        const clamped =
-            Math.min(
-                distance,
-                this.joy.radius
-            );
-
-        const nx = dx / distance;
-        const ny = dy / distance;
-
-        this.joy.dx = nx;
-        this.joy.dy = ny;
-
-        this.joy.strength =
-            clamped / this.joy.radius;
-
-        this.joyKnob.setPosition(
-            this.joy.centerX + nx * clamped,
-            this.joy.centerY + ny * clamped
-        );
-    });
-
-    const release = pointer => {
-
-        if(pointer.id!==this.joy.id)
-            return;
-
-        this.joy.active=false;
-
-        this.joy.dx=0;
-        this.joy.dy=0;
-        this.joy.strength=0;
-
-        this.joyBase.setVisible(false);
-        this.joyKnob.setVisible(false);
-    };
-
-    this.input.on('pointerup',release);
-    this.input.on('pointerupoutside',release);
-}
-
+      });
+      this.input.on('pointermove',p=>{if(this.joy.active && p.id===this.joy.id)this.updateJoy(p);});
+      this.input.on('pointerup',p=>{if(this.joy.active && p.id===this.joy.id){this.joy.active=false;this.joy.dx=0;this.joy.dy=0;this.joyBase.setPosition(this.joy.homeX,this.joy.homeY);this.joyKnob.setPosition(this.joy.homeX,this.joy.homeY);}});
+      this.input.on('pointerupoutside',p=>{if(this.joy.active && p.id===this.joy.id){this.joy.active=false;this.joy.dx=0;this.joy.dy=0;this.joyBase.setPosition(this.joy.homeX,this.joy.homeY);this.joyKnob.setPosition(this.joy.homeX,this.joy.homeY);}});
+    }
+    updateJoy(p){const dx=p.x-this.joyBase.x,dy=p.y-this.joyBase.y,len=Math.max(1,Math.hypot(dx,dy)),m=Math.min(34,len);this.joy.dx=dx/len*(m/34);this.joy.dy=dy/len*(m/34);this.joyKnob.setPosition(this.joyBase.x+dx/len*m,this.joyBase.y+dy/len*m);}
     update(_,delta) {
       const dt=Math.min(delta/1000,0.04); let dx=0,dy=0;
       if(this.keys.A.isDown||this.keys.LEFT.isDown)dx-=1;if(this.keys.D.isDown||this.keys.RIGHT.isDown)dx+=1;
       if(this.keys.W.isDown||this.keys.UP.isDown)dy-=1;if(this.keys.S.isDown||this.keys.DOWN.isDown)dy+=1;
-      if(this.joy.active){
-    dx=this.joy.dx*this.joy.strength;
-    dy=this.joy.dy*this.joy.strength;
-}
+      if(this.joy.active){dx=this.joy.dx;dy=this.joy.dy;}
 
       // Input is expressed in screen directions (W/up must move visually upward).
       // Convert the desired screen-space vector back into the isometric world axes.
