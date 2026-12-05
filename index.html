@@ -4,16 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#17212b">
-<title>RobaRogue – Scrap Happens! | Prototype 0.5</title>
+<title>RobaRogue – Scrap Happens! | Prototype 0.7</title>
 <style>
   :root { color-scheme: dark; }
   * { box-sizing: border-box; }
   html, body { margin:0; width:100%; height:100%; overflow:hidden; background:#17212b; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; touch-action:none; }
   #game { width:100%; height:100%; display:flex; align-items:center; justify-content:center; }
-  #game canvas { display:block; width:100%; height:100%; object-fit:contain; } 
+  #game canvas { display:block; width:100%; height:100%; object-fit:contain; }
   #rotate { display:none; position:fixed; inset:0; z-index:10; background:#17212b; color:#fff; align-items:center; justify-content:center; text-align:center; padding:28px; }
-  /* Entscheidend ist das tatsächliche Seitenverhältnis des sichtbaren Browserfensters,
-     nicht die teils verzögert aktualisierte Orientation-Angabe des Smartphones. */
   @media (max-width: 700px) and (max-aspect-ratio: 1/1) { #rotate { display:flex; } }
 </style>
 </head>
@@ -30,49 +28,83 @@
   const project = (x, y) => ({ x: (x - y) * ISO_X, y: (x + y) * ISO_Y });
 
   class MainScene extends Phaser.Scene {
-    constructor() { super('main'); this.keys = null; this.player = { x: 900, y: 650, speed: 250, radius: 34 }; this.obstacles = []; this.joy = { active:false, id:null, x:0, y:0, dx:0, dy:0 }; }
+    constructor() {
+      super('main');
+      this.keys = null;
+      this.player = { x: 900, y: 650, speed: 250, radius: 34, hp: 100, maxHp: 100 };
+      this.obstacles = [];
+      this.joy = { active:false, id:null, x:0, y:0, dx:0, dy:0 };
+      this.enemies = [
+        { x: 1130, y: 650, hp: 100, maxHp: 100, speed: 92, radius: 27, attackRange: 66, attackCooldown: 0, alive: true },
+        { x: 1240, y: 780, hp: 100, maxHp: 100, speed: 92, radius: 27, attackRange: 66, attackCooldown: 0.65, alive: true }
+      ];
+      this.attackCooldown = 0;
+      this.attackRate = 1.0;
+      this.attackRange = 175;
+      this.peitscheCooldown = 0;
+      this.peitscheMaxCooldown = 4.0;
+      this.peitscheDamage = 30;
+      this.peitscheRange = 255;
+      this.peitscheHalfAngle = Phaser.Math.DegToRad(38);
+      this.wirbelCooldown = 0;
+      this.wirbelMaxCooldown = 8.0;
+      this.wirbelDamage = 35;
+      this.wirbelRadius = 150;
+      this.lastFacing = { x: 1, y: 0 };
+      this.playerInvulnerable = 0;
+      this.playerDead = false;
+      this.combatMessage = null;
+    }
+
     create() {
       this.cameras.main.setBackgroundColor('#26343a');
       this.floor = this.add.graphics(); this.drawFloor();
       this.decor = this.add.graphics(); this.drawDecor();
+
+      this.enemies.forEach(enemy => {
+        enemy.view = this.add.container(0,0);
+        this.drawEnemy(enemy.view);
+      });
+      this.enemyHpGraphic = this.add.graphics();
+
       this.playerView = this.add.container(0,0);
       this.drawViso(this.playerView);
       this.cameras.main.startFollow(this.playerView, true, 0.10, 0.10);
       this.updateCameraZoom(this.scale.width, this.scale.height);
-      this.keys = this.input.keyboard.addKeys('W,A,S,D,UP,DOWN,LEFT,RIGHT,SHIFT');
+      this.keys = this.input.keyboard.addKeys('W,A,S,D,UP,DOWN,LEFT,RIGHT,SHIFT,SPACE,Q,E');
+      this.titleText = this.add.text(10, 10,'RobaRogue - Scrap Happens!',{fontFamily:'Arial',fontSize:'10px',color:'#d5e0e5',stroke:'#17212b',strokeThickness:3}).setScrollFactor(0).setDepth(100);
       this.makeTouchControls();
-      this.titleText = this.add.text(10, 10,'RobaRogue - Scrap Happens!',{  fontFamily: 'Arial', fontSize: '10px', color: '#d5e0e5', stroke: '#17212b', strokeThickness: 3}).setScrollFactor(0).setDepth(100);
-      this.scale.on('resize', size => {
-        this.updateCameraZoom(size.width, size.height);
-      });
+      this.createCombatHud();
+      this.scale.on('resize', size => this.updateCameraZoom(size.width, size.height));
+      this.enemies.forEach(enemy => this.updateEnemyView(enemy));
+      this.updateEnemyHealthBar();
+      this.updatePlayerHud();
+      this.updateAbilityButtons();
     }
+
     updateCameraZoom(width, height) {
-      // Auf Smartphones deutlich weiter herauszoomen, damit mehr Fabrik sichtbar ist.
       const shortSide = Math.min(width, height);
       const zoom = shortSide < 500 ? 0.62 : (shortSide < 700 ? 0.72 : (width < 900 ? 0.85 : 1.0));
       this.cameras.main.setZoom(zoom);
     }
     iso(x,y) { return project(x,y); }
+
     drawFloor() {
       const g = this.floor;
-      // Broad floor slab
       const corners = [[0,0],[WORLD_W,0],[WORLD_W,WORLD_H],[0,WORLD_H]].map(([x,y])=>this.iso(x,y));
       g.fillStyle(0x46585a,1); g.lineStyle(5,0x26373b,1); g.beginPath(); g.moveTo(corners[0].x,corners[0].y); corners.slice(1).forEach(p=>g.lineTo(p.x,p.y)); g.closePath(); g.fillPath(); g.strokePath();
-      // Isometric floor tiles
       for (let x=0; x<=WORLD_W; x+=120) for (let y=0; y<=WORLD_H; y+=120) {
-        const p=this.iso(x,y); const a=this.iso(x+120,y), b=this.iso(x,y+120), c=this.iso(x+120,y+120);
+        const p=this.iso(x,y), a=this.iso(x+120,y), b=this.iso(x,y+120), c=this.iso(x+120,y+120);
         g.lineStyle(1,0x71817d,0.28); g.beginPath(); g.moveTo(p.x,p.y); g.lineTo(a.x,a.y); g.lineTo(c.x,c.y); g.lineTo(b.x,b.y); g.closePath(); g.strokePath();
       }
-      // Hazard stripes around the central test area
-      for(let i=0;i<10;i++) { const x=430+i*92; const p=this.iso(x,390); g.fillStyle(i%2?0xf2bd43:0x26343a,0.95); g.fillRect(p.x-4,p.y-2,8,7); }
+      for(let i=0;i<10;i++) { const p=this.iso(430+i*92,390); g.fillStyle(i%2?0xf2bd43:0x26343a,0.95); g.fillRect(p.x-4,p.y-2,8,7); }
     }
+
     drawDecor() {
       const g=this.decor;
       const machine=(x,y,w,h,color,label)=>{
-        const p=this.iso(x,y); const top=this.iso(x+w,y); const right=this.iso(x+w,y+h); const left=this.iso(x,y+h);
-        // shadow
+        const p=this.iso(x,y), top=this.iso(x+w,y), right=this.iso(x+w,y+h), left=this.iso(x,y+h);
         g.fillStyle(0x111a1d,0.32); g.fillEllipse(p.x+5,p.y+28,(w+h)*ISO_X*0.9,32);
-        // body sides and top
         g.fillStyle(0x26343b,1); g.beginPath(); g.moveTo(left.x,left.y); g.lineTo(left.x,left.y+48); g.lineTo(right.x,right.y+48); g.lineTo(right.x,right.y); g.closePath(); g.fillPath();
         g.fillStyle(color,1); g.beginPath(); g.moveTo(p.x,p.y-24); g.lineTo(top.x,top.y-24); g.lineTo(right.x,right.y-24); g.lineTo(left.x,left.y-24); g.closePath(); g.fillPath();
         g.lineStyle(3,0x172329,1); g.strokePath();
@@ -85,401 +117,799 @@
       machine(1260,260,220,170,0x9a7046,'PUMPE');
       machine(390,900,260,150,0x577c9c,'STEUERSCHRANK');
       machine(1190,900,250,180,0x8c5c58,'HYDRAULIK');
-      // Pipes and cable runs
       g.lineStyle(18,0x26383e,1); let p=this.iso(650,180), q=this.iso(1120,180); g.lineBetween(p.x,p.y,q.x,q.y);
       g.lineStyle(9,0xc17a45,1); g.lineBetween(p.x,p.y-3,q.x,q.y-3);
       p=this.iso(760,1120); q=this.iso(1040,1120); g.lineStyle(14,0x26383e,1); g.lineBetween(p.x,p.y,q.x,q.y); g.lineStyle(6,0x4c9eaa,1); g.lineBetween(p.x,p.y-2,q.x,q.y-2);
-      // Edge barriers
       const barrier=(x1,y1,x2,y2)=>{const a=this.iso(x1,y1),b=this.iso(x2,y2);g.lineStyle(12,0x263238,1);g.lineBetween(a.x,a.y,b.x,b.y);g.lineStyle(4,0xe6b94e,1);g.lineBetween(a.x,a.y-5,b.x,b.y-5);};
       barrier(100,100,1700,100); barrier(100,1200,1700,1200); barrier(100,100,100,1200); barrier(1700,100,1700,1200);
-      // Decorative floor drains
       for(const [x,y] of [[700,520],[1080,760],[850,300],[560,760]]) { const a=this.iso(x,y); g.lineStyle(2,0x25363b,0.9); g.strokeEllipse(a.x,a.y,58,25); for(let i=-2;i<=2;i++)g.lineBetween(a.x-20,a.y+i*4,a.x+20,a.y+i*4); }
     }
+
     drawViso(c) {
       const g=this.add.graphics(); c.add(g);
-      // Drop shadow
       g.fillStyle(0x101719,0.32); g.fillEllipse(0,25,82,31);
-      // Tiny arms
       g.fillStyle(0x26343a,1); g.fillRoundedRect(-43,-16,17,28,7); g.fillRoundedRect(26,-16,17,28,7);
       g.fillStyle(0xd7a64b,1); g.fillCircle(-35,14,7); g.fillCircle(35,14,7);
-      // Main controller housing
       g.fillStyle(0x26353b,1); g.fillRoundedRect(-35,-48,70,76,13);
       g.fillStyle(0xe4e8df,1); g.fillRoundedRect(-31,-53,62,69,11);
       g.lineStyle(4,0x9ca9a2,1); g.strokeRoundedRect(-31,-53,62,69,11);
-      // Display
       g.fillStyle(0x263d46,1); g.fillRoundedRect(-23,-43,46,34,6);
       g.fillStyle(0x73d7c6,1); g.fillRoundedRect(-18,-38,36,24,4);
-      // Eyes
       g.fillStyle(0x173039,1); g.fillEllipse(-8,-27,5,8); g.fillEllipse(8,-27,5,8);
-      // Cheek / status lights
       g.fillStyle(0xf1a75b,1); g.fillCircle(-22,-1,3); g.fillCircle(22,-1,3);
-      // Feet
       g.fillStyle(0x25343a,1); g.fillRoundedRect(-23,12,17,14,5); g.fillRoundedRect(6,12,17,14,5);
-      // Small cable coil on top
       g.lineStyle(4,0x347e9a,1); g.strokeCircle(0,-57,8); g.lineStyle(2,0xb7e1d8,1); g.strokeCircle(0,-57,4);
-      // Label
       const label=this.add.text(0,2,'VISO',{fontSize:'9px',fontStyle:'bold',color:'#26343a'}).setOrigin(0.5); c.add(label);
     }
-      pointerToUi(x, y) {
-      return {
-        x: x,
-        y: y
-      };
+
+    drawEnemy(c) {
+      const g=this.add.graphics(); c.add(g);
+      g.fillStyle(0x101719,0.35); g.fillEllipse(0,22,68,24);
+      g.fillStyle(0x303b40,1); g.fillRoundedRect(-25,-33,50,53,10);
+      g.fillStyle(0x9a5146,1); g.fillRoundedRect(-21,-38,42,45,8);
+      g.lineStyle(3,0x512e2a,1); g.strokeRoundedRect(-21,-38,42,45,8);
+      g.fillStyle(0x252b2e,1); g.fillRoundedRect(-15,-29,30,19,4);
+      g.fillStyle(0xffc15c,1); g.fillCircle(-7,-20,4); g.fillCircle(7,-20,4);
+      g.fillStyle(0x343b3e,1); g.fillRoundedRect(-29,-4,12,24,5); g.fillRoundedRect(17,-4,12,24,5);
+      g.fillStyle(0x202a2d,1); g.fillRoundedRect(-19,12,13,13,4); g.fillRoundedRect(6,12,13,13,4);
+      const name=this.add.text(0,-49,'STÖRROBOTER',{fontSize:'9px',fontStyle:'bold',color:'#ffe2c6',stroke:'#172329',strokeThickness:3}).setOrigin(0.5); c.add(name);
     }
 
+    pointerToUi(x, y) { return {x:x,y:y}; }
 
     async toggleFullscreen() {
       const element = document.documentElement;
-
-     try {
-       if (!document.fullscreenElement) {
-
-        // Vollbild aktivieren
-        await element.requestFullscreen();
-
-        // Querformat sperren, sofern der Browser es unterstützt
-        if (
-          screen.orientation &&
-          typeof screen.orientation.lock === 'function'
-        ) {
-          try {
-            await screen.orientation.lock('landscape');
-          } catch (err) {
-            console.info('Querformat-Sperre nicht verfügbar:', err);
+      try {
+        if (!document.fullscreenElement) {
+          await element.requestFullscreen();
+          if (screen.orientation && typeof screen.orientation.lock === 'function') {
+            try { await screen.orientation.lock('landscape'); }
+            catch (err) { console.info('Querformat-Sperre nicht verfügbar:', err); }
           }
-        }
-
-      } else {
-
-        // Vollbild verlassen
-        await document.exitFullscreen();
-
-      }
-    } catch (err) {
-      console.warn('Vollbild konnte nicht geändert werden:', err);
+        } else { await document.exitFullscreen(); }
+      } catch (err) { console.warn('Vollbild konnte nicht geändert werden:', err); }
     }
-  }
 
-    
     makeTouchControls() {
-      this.touchUI = this.add.container(0, 0)
-        .setScrollFactor(0)
-        .setDepth(200);
+      this.touchUI = this.add.container(0,0).setScrollFactor(0).setDepth(200);
+      this.zoomTest = this.add.text(0,0,'−   +',{fontSize:'22px',color:'#ffffff',backgroundColor:'#263746',padding:{x:12,y:7}}).setScrollFactor(0).setDepth(210).setInteractive();
+      this.zoomTest.on('pointerdown',(pointer,localX)=>{const camera=this.cameras.main;if(localX<this.zoomTest.width/2)camera.setZoom(Math.max(0.5,camera.zoom-0.1));else camera.setZoom(Math.min(1.5,camera.zoom+0.1));});
 
-      // Zoombutton: nur Minus und Plus
-      this.zoomTest = this.add.text(0, 0, '−   +', {
-        fontSize: '22px',
-        color: '#ffffff',
-        backgroundColor: '#263746',
-        padding: { x: 12, y: 7 }
-      })
-      .setScrollFactor(0)
-      .setDepth(210)
-      .setInteractive();
+      this.joyBase=this.add.circle(92,0,36,0x0b141a,0.45).setStrokeStyle(3,0xffffff,0.28);
+      this.joyKnob=this.add.circle(92,0,16,0xc9e0dc,0.65).setStrokeStyle(2,0xffffff,0.5);
+      this.touchUI.add([this.joyBase,this.joyKnob]);
 
-      this.zoomTest.on('pointerdown', (pointer, localX) => {
-        const camera = this.cameras.main;
+      // Gemeinsame Farbe aller aktuellen Profibus-Angriffe
+      const cablePurple = 0x75469b;
+      const cablePurpleLight = 0xd9b9f4;
 
-        if (localX < this.zoomTest.width / 2) {
-          // Herauszoomen
-          camera.setZoom(Math.max(0.5, camera.zoom - 0.1));
-        } else {
-          // Heranzoomen
-          camera.setZoom(Math.min(1.5, camera.zoom + 0.1));
-        }
-      });
+      // Kabelschlag
+      this.attackBtn=this.add.circle(
+        0,0,34,cablePurple,0.92
+      ).setStrokeStyle(3,cablePurpleLight,0.95).setInteractive();
 
-      // Joystick
-      this.joyBase = this.add.circle(
-        92, 0, 36, 0x0b141a, 0.45
-      ).setStrokeStyle(3, 0xffffff, 0.28);
+      this.attackLabel=this.add.text(
+        0,0,'KABEL',
+        {fontSize:'10px',fontStyle:'bold',color:'#ffffff'}
+      ).setOrigin(0.5);
 
-      this.joyKnob = this.add.circle(
-        92, 0, 16, 0xc9e0dc, 0.65
-      ).setStrokeStyle(2, 0xffffff, 0.5);
+      this.attackBtn.on('pointerdown',()=>this.performAttack());
+      this.attackBtn.on('pointerover',()=>this.attackBtn.setFillStyle(0x9463ba,0.95));
+      this.attackBtn.on('pointerout',()=>this.attackBtn.setFillStyle(cablePurple,0.92));
 
+      // Peitsche
+      this.peitscheBtn=this.add.circle(
+        0,0,31,cablePurple,0.92
+      ).setStrokeStyle(3,cablePurpleLight,0.95).setInteractive();
+
+      this.peitscheLabel=this.add.text(
+        0,0,'PEITSCHE',
+        {fontSize:'8px',fontStyle:'bold',color:'#ffffff'}
+      ).setOrigin(0.5);
+
+      this.peitscheCooldownText=this.add.text(
+        0,0,'BEREIT',
+        {fontSize:'8px',fontStyle:'bold',color:'#f2e5ff'}
+      ).setOrigin(0.5);
+
+      this.peitscheBtn.on('pointerdown',()=>this.performPeitsche());
+
+      // Wirbel
+      this.wirbelBtn=this.add.circle(
+        0,0,31,cablePurple,0.92
+      ).setStrokeStyle(3,cablePurpleLight,0.95).setInteractive();
+
+      this.wirbelLabel=this.add.text(
+        0,0,'WIRBEL',
+        {fontSize:'9px',fontStyle:'bold',color:'#ffffff'}
+      ).setOrigin(0.5);
+
+      this.wirbelCooldownText=this.add.text(
+        0,0,'BEREIT',
+        {fontSize:'8px',fontStyle:'bold',color:'#f2e5ff'}
+      ).setOrigin(0.5);
+
+      this.wirbelBtn.on('pointerdown',()=>this.performWirbel());
+
+      this.fullscreenBtn=this.add.text(0,0,'⛶',{fontSize:'30px',color:'#ffffff',backgroundColor:'#263840',padding:{left:9,right:9,top:3,bottom:3}}).setOrigin(0.5).setInteractive();
+      this.fullscreenBtn.on('pointerdown',()=>this.toggleFullscreen());
       this.touchUI.add([
-        this.joyBase,
-        this.joyKnob
-      ]);
-
-      // Angriffsbutton
-      this.attackBtn = this.add.circle(
-        0, 0, 34, 0xd18a48, 0.8
-      ).setStrokeStyle(3, 0xffe1a5, 0.8);
-
-      this.attackLabel = this.add.text(
-        0, 0, 'KABEL',
-        {
-          fontSize: '10px',
-          fontStyle: 'bold',
-          color: '#172329'
-        }
-      )
-      .setOrigin(0.5);
-
-      // Vollbildbutton
-      this.fullscreenBtn = this.add.text(0, 0, '⛶', {
-        fontSize: '30px',
-        color: '#ffffff',
-        backgroundColor: '#263840',
-        padding: { left: 9, right: 9, top: 3, bottom: 3 }
-      })
-      .setOrigin(0.5)
-      .setInteractive();
-
-      this.fullscreenBtn.on('pointerdown', () => {
-        this.toggleFullscreen();
-      });
-
-      // Alle HUD-Elemente zusammenfassen
-      this.touchUI.add([
-        this.zoomTest,
-        this.attackBtn,
-        this.attackLabel,
+        this.zoomTest,this.attackBtn,this.attackLabel,
+        this.peitscheBtn,this.peitscheLabel,this.peitscheCooldownText,
+        this.wirbelBtn,this.wirbelLabel,this.wirbelCooldownText,
         this.fullscreenBtn
       ]);
+      if(this.titleText)this.touchUI.add(this.titleText);
 
-      if (this.titleText) {
-        this.touchUI.add(this.titleText);
-      }
-
-      // Separate Kamera für die Benutzeroberfläche
-      this.uiCamera = this.cameras.add(
-        0,
-        0,
-        this.scale.width,
-        this.scale.height
-      );
-
-      this.uiCamera.setZoom(1);
-      this.uiCamera.setScroll(0, 0);
-
-      // Hauptkamera zeichnet keine Benutzeroberfläche
+      this.uiCamera=this.cameras.add(0,0,this.scale.width,this.scale.height);
+      this.uiCamera.setZoom(1); this.uiCamera.setScroll(0,0);
       this.cameras.main.ignore(this.touchUI);
+      this.uiCamera.ignore(this.children.list.filter(obj=>obj!==this.touchUI));
 
-      // UI-Kamera zeichnet keine Spielwelt
-      this.uiCamera.ignore(
-        this.children.list.filter(obj => obj !== this.touchUI)
-      );
-
-      // Vollbildstatus überwachen
-      document.addEventListener('fullscreenchange', () => {
-        if (document.fullscreenElement) {
-          this.fullscreenBtn.setText('⤢');
-        } else {
-          this.fullscreenBtn.setText('⛶');
-
-          if (
-            screen.orientation &&
-            typeof screen.orientation.unlock === 'function'
-          ) {
-            screen.orientation.unlock();
-          }
-        }
-
+      document.addEventListener('fullscreenchange',()=>{
+        if(document.fullscreenElement)this.fullscreenBtn.setText('⤢');
+        else {this.fullscreenBtn.setText('⛶');if(screen.orientation&&typeof screen.orientation.unlock==='function')screen.orientation.unlock();}
         this.scale.refresh();
       });
 
-      // Positionierung aller HUD-Elemente
-      const place = () => {
-        const w = this.scale.width;
-        const h = this.scale.height;
-
-        const mobile =
-          window.matchMedia('(pointer: coarse)').matches &&
-          w > h;
-
-        if (mobile) {
-          // Smartphone: Joystick links unten
-          this.joy.homeX = 60;
-          this.joy.homeY = h - 60;
-
-          // Zoom und Vollbild nebeneinander oben rechts
-          this.zoomTest.setPosition(w - 145, 5);
-          this.fullscreenBtn.setPosition(w - 30, 25);
-
-          // Angriff rechts unten
-          this.attackBtn.setPosition(w - 60, h - 60);
-          this.attackLabel.setPosition(w - 60, h - 60);
-
+      const place=()=>{
+        const w=this.scale.width,h=this.scale.height;
+        const mobile=window.matchMedia('(pointer: coarse)').matches&&w>h;
+        if(mobile){
+          this.joy.homeX=60;this.joy.homeY=h-60;
+          this.zoomTest.setPosition(w-145,5);this.fullscreenBtn.setPosition(w-30,25);
+          this.attackBtn.setPosition(w-60,h-60);this.attackLabel.setPosition(w-60,h-60);
+          this.peitscheBtn.setPosition(w-140,h-60);this.peitscheLabel.setPosition(w-140,h-66);this.peitscheCooldownText.setPosition(w-140,h-52);
+          this.wirbelBtn.setPosition(w-220,h-60);this.wirbelLabel.setPosition(w-220,h-66);this.wirbelCooldownText.setPosition(w-220,h-52);
         } else {
-          // PC: bisherige Positionen
-          this.joy.homeX = 92;
-          this.joy.homeY = h - 91;
-
-          this.attackBtn.setPosition(w - 86, h - 88);
-          this.attackLabel.setPosition(w - 86, h - 88);
-
-          this.fullscreenBtn.setPosition(w - 18, 18);
-          this.zoomTest.setPosition(w - 132, 1);
+          this.joy.homeX=92;this.joy.homeY=h-91;
+          this.attackBtn.setPosition(w-86,h-88);this.attackLabel.setPosition(w-86,h-88);
+          this.peitscheBtn.setPosition(w-164,h-88);this.peitscheLabel.setPosition(w-164,h-94);this.peitscheCooldownText.setPosition(w-164,h-80);
+          this.wirbelBtn.setPosition(w-242,h-88);this.wirbelLabel.setPosition(w-242,h-94);this.wirbelCooldownText.setPosition(w-242,h-80);
+          this.fullscreenBtn.setPosition(w-18,18);this.zoomTest.setPosition(w-132,1);
         }
-
-        this.joyBase.setPosition(
-          this.joy.homeX,
-          this.joy.homeY
-        );
-
-        this.joyKnob.setPosition(
-          this.joy.homeX,
-          this.joy.homeY
-        );
+        this.joyBase.setPosition(this.joy.homeX,this.joy.homeY);this.joyKnob.setPosition(this.joy.homeX,this.joy.homeY);
       };
-
-      // Direkt beim Start positionieren
       place();
+      this.scale.on('resize',()=>{this.uiCamera.setViewport(0,0,this.scale.width,this.scale.height);place();});
 
-      // Bei Bildschirmgrößenänderungen aktualisieren
-      this.scale.on('resize', () => {
-        this.uiCamera.setViewport(
-          0,
-          0,
-          this.scale.width,
-          this.scale.height
-        );
-
-        place();
+      this.input.on('pointerdown',p=>{
+        if(!this.joy.active&&p.x<this.scale.width*0.52&&p.y>this.scale.height*0.42){this.joy.active=true;this.joy.id=p.id;const ui=this.pointerToUi(p.x,p.y);this.joyBase.setPosition(ui.x,ui.y);this.joyKnob.setPosition(ui.x,ui.y);this.updateJoy(p);}
       });
-
-      // Joystick-Steuerung
-      this.input.on('pointerdown', p => {
-        if (
-          !this.joy.active &&
-          p.x < this.scale.width * 0.52 &&
-          p.y > this.scale.height * 0.42
-        ) {
-          this.joy.active = true;
-          this.joy.id = p.id;
-
-          const ui = this.pointerToUi(p.x, p.y);
-
-          this.joyBase.setPosition(ui.x, ui.y);
-          this.joyKnob.setPosition(ui.x, ui.y);
-
-          this.updateJoy(p);
-        }
-      });
-
-      this.input.on('pointermove', p => {
-        if (this.joy.active && p.id === this.joy.id) {
-          this.updateJoy(p);
-        }
-      });
-
-      this.input.on('pointerup', p => {
-        if (this.joy.active && p.id === this.joy.id) {
-          this.joy.active = false;
-          this.joy.dx = 0;
-          this.joy.dy = 0;
-
-          this.joyBase.setPosition(this.joy.homeX, this.joy.homeY);
-          this.joyKnob.setPosition(this.joy.homeX, this.joy.homeY);
-        }
-      });
-
-      this.input.on('pointerupoutside', p => {
-        if (this.joy.active && p.id === this.joy.id) {
-          this.joy.active = false;
-          this.joy.dx = 0;
-          this.joy.dy = 0;
-
-          this.joyBase.setPosition(this.joy.homeX, this.joy.homeY);
-          this.joyKnob.setPosition(this.joy.homeX, this.joy.homeY);
-        }
-      });
+      this.input.on('pointermove',p=>{if(this.joy.active&&p.id===this.joy.id)this.updateJoy(p);});
+      const release=p=>{if(this.joy.active&&p.id===this.joy.id){this.joy.active=false;this.joy.dx=0;this.joy.dy=0;this.joyBase.setPosition(this.joy.homeX,this.joy.homeY);this.joyKnob.setPosition(this.joy.homeX,this.joy.homeY);}};
+      this.input.on('pointerup',release);this.input.on('pointerupoutside',release);
     }
 
     updateJoy(p){
-    const ui = this.pointerToUi(p.x,p.y);
-
-    const dx = ui.x - this.joyBase.x;
-    const dy = ui.y - this.joyBase.y;
-
-    const len = Math.hypot(dx,dy);
-    const deadzone = 12;
-    const maxDistance = 28;
-
-    // Innerhalb der Deadzone bleibt VISO stehen.
-    if(len <= deadzone){
-      this.joy.dx = 0;
-      this.joy.dy = 0;
-      this.joyKnob.setPosition(this.joyBase.x,this.joyBase.y);
-      return;
+      const ui=this.pointerToUi(p.x,p.y),dx=ui.x-this.joyBase.x,dy=ui.y-this.joyBase.y;
+      const len=Math.hypot(dx,dy),deadzone=12,maxDistance=28;
+      if(len<=deadzone){this.joy.dx=0;this.joy.dy=0;this.joyKnob.setPosition(this.joyBase.x,this.joyBase.y);return;}
+      const activeDistance=Math.min(len-deadzone,maxDistance-deadzone),strength=activeDistance/(maxDistance-deadzone);
+      this.joy.dx=dx/len*strength;this.joy.dy=dy/len*strength;
+      const visualDistance=Math.min(len,maxDistance);
+      this.joyKnob.setPosition(this.joyBase.x+dx/len*visualDistance,this.joyBase.y+dy/len*visualDistance);
     }
 
-    // Bewegung erst außerhalb der Deadzone berechnen.
-    const activeDistance = Math.min(len - deadzone,maxDistance - deadzone);
-    const strength = activeDistance / (maxDistance - deadzone);
+    createCombatHud(){
+      this.hud=this.add.container(0,0).setScrollFactor(0).setDepth(220);
+      this.playerHpBack=this.add.rectangle(0,0,184,15,0x172329,0.95).setOrigin(0,0);
+      this.playerHpFill=this.add.rectangle(0,0,180,11,0x55c98b,1).setOrigin(0,0);
+      this.playerHpText=this.add.text(0,0,'VISO  100 / 100',{fontSize:'13px',fontStyle:'bold',color:'#ffffff',stroke:'#172329',strokeThickness:3});
+      this.enemyStatusText=this.add.text(0,0,'STÖRROBOTER  100 / 100',{fontSize:'12px',fontStyle:'bold',color:'#ffd9c5',stroke:'#172329',strokeThickness:3});
+      this.hud.add([this.playerHpBack,this.playerHpFill,this.playerHpText,this.enemyStatusText]);
+      // Die UI-Kamera blendet alle Spielwelt-Objekte aus, zeichnet aber
+      // sowohl die Touch-Steuerung als auch das HUD.
+      this.uiCamera.ignore(this.children.list.filter(obj=>obj!==this.touchUI&&obj!==this.hud));
+      this.cameras.main.ignore(this.hud);
+      this.hud.setDepth(220);
+      this.placeCombatHud();
+      this.scale.on('resize',()=>this.placeCombatHud());
+    }
 
-    this.joy.dx = dx / len * strength;
-    this.joy.dy = dy / len * strength;
+    placeCombatHud(){
+      if(!this.hud)return;
+      this.playerHpBack.setPosition(14,34);this.playerHpFill.setPosition(16,36);this.playerHpText.setPosition(14,12);this.enemyStatusText.setPosition(14,57);
+    }
 
-    // Joystick-Anzeige bleibt auf maximal 34 Pixel begrenzt.
-    const visualDistance = Math.min(len,maxDistance);
+    updatePlayerHud(){
+      if(!this.playerHpFill)return;
+      const ratio=Phaser.Math.Clamp(this.player.hp/this.player.maxHp,0,1);
+      this.playerHpFill.width=180*ratio;
+      this.playerHpFill.fillColor=ratio>0.5?0x55c98b:(ratio>0.25?0xe7b84d:0xe05b4f);
+      this.playerHpText.setText(`VISO  ${Math.ceil(this.player.hp)} / ${this.player.maxHp}`);
+      if(this.enemyStatusText){
+        const alive=this.enemies.filter(enemy=>enemy.alive);
+        if(this.enemies.length===1){
+          const enemy=this.enemies[0];
+          this.enemyStatusText.setText(enemy.alive?`STÖRROBOTER  ${Math.ceil(enemy.hp)} / ${enemy.maxHp}`:'STÖRROBOTER  BESIEGT');
+        } else {
+          this.enemyStatusText.setText(alive.length?`STÖRROBOTER  ${alive.length} AKTIV`:'STÖRROBOTER  BESIEGT');
+        }
+      }
+    }
 
-    this.joyKnob.setPosition(
-      this.joyBase.x + dx/len*visualDistance,
-      this.joyBase.y + dy/len*visualDistance
-    );
-  }
+    updateEnemyView(enemy){
+      const p=this.iso(enemy.x,enemy.y);enemy.view.setPosition(p.x,p.y);enemy.view.setDepth(p.y+9999);
+    }
 
-    update(_,delta) {
-      const dt=Math.min(delta/1000,0.04); let dx=0,dy=0;
+    updateEnemyHealthBar(){
+      this.enemyHpGraphic.clear();
+      let maxDepth=0;
+      for(const enemy of this.enemies){
+        if(!enemy.alive)continue;
+        const p=this.iso(enemy.x,enemy.y);
+        const width=62,ratio=Phaser.Math.Clamp(enemy.hp/enemy.maxHp,0,1);
+        this.enemyHpGraphic.fillStyle(0x172329,0.95);this.enemyHpGraphic.fillRoundedRect(p.x-width/2,p.y-65,width,8,3);
+        this.enemyHpGraphic.fillStyle(0xe45f50,1);this.enemyHpGraphic.fillRoundedRect(p.x-width/2+1,p.y-64,Math.max(0,width*ratio-2),6,2);
+        maxDepth=Math.max(maxDepth,p.y+10000);
+      }
+      this.enemyHpGraphic.setDepth(maxDepth||10000);
+    }
+
+    showFloatingText(x,y,message,color='#fff0c8'){
+      const p=this.iso(x,y);
+      const t=this.add.text(p.x,p.y-45,message,{fontSize:'18px',fontStyle:'bold',color,stroke:'#172329',strokeThickness:4}).setOrigin(0.5).setDepth(30000);
+      // Kampfmeldungen gehören zur Welt und dürfen nicht ein zweites Mal
+      // unverankert von der UI-Kamera am Bildschirmrand gezeichnet werden.
+      this.uiCamera.ignore(t);
+      this.tweens.add({targets:t,y:t.y-35,alpha:0,duration:650,ease:'Cubic.easeOut',onComplete:()=>t.destroy()});
+    }
+
+    findNearestEnemy(maxDistance=Infinity){
+      let best=null;
+      for(const enemy of this.enemies){
+        if(!enemy.alive)continue;
+        const distance=Phaser.Math.Distance.Between(this.player.x,this.player.y,enemy.x,enemy.y);
+        if(distance<=maxDistance&&(!best||distance<best.distance))best={enemy,distance};
+      }
+      return best;
+    }
+
+    damageEnemy(enemy,amount,color='#ffe3a1'){
+      if(!enemy||!enemy.alive)return;
+      enemy.hp=Math.max(0,enemy.hp-amount);
+      this.showFloatingText(enemy.x,enemy.y,`−${amount}`,color);
+      this.tweens.add({targets:enemy.view,scaleX:1.13,scaleY:0.88,yoyo:true,duration:70});
+      if(enemy.hp<=0){
+        enemy.alive=false;
+        enemy.view.setAlpha(0.35);
+        this.showFloatingText(enemy.x,enemy.y,'BESIEGT!','#9ef0b9');
+      }
+      this.updatePlayerHud();
+      this.updateEnemyHealthBar();
+    }
+
+    createCableEffect(enemy){
+
+      const origin=this.iso(this.player.x,this.player.y);
+      const target=this.iso(enemy.x,enemy.y);
+
+      // Ansatzpunkt des Kabels an VISOs Körper
+      const pivot={
+        x:origin.x+20,
+        y:origin.y-22
+      };
+
+      const dx=target.x-pivot.x;
+      const dy=target.y-pivot.y;
+      const distance=Math.max(1,Math.hypot(dx,dy));
+
+      // Kabel befindet sich zu Beginn oberhalb von VISO
+      const startTip={
+        x:pivot.x+(dx/distance)*35,
+        y:pivot.y-95
+      };
+
+      // Endpunkt des Schlages
+      const endTip={
+        x:target.x,
+        y:target.y-12
+      };
+
+      const state={
+        progress:0,
+        alpha:1
+      };
+
+      const effect=this.add.graphics().setDepth(30001);
+
+      this.uiCamera.ignore(effect);
+
+      const draw=()=>{
+
+        effect.clear();
+
+        const t=state.progress;
+
+        // Kabelspitze bewegt sich nach unten zum Gegner
+        const tip={
+          x:Phaser.Math.Linear(startTip.x,endTip.x,t),
+          y:Phaser.Math.Linear(startTip.y,endTip.y,t)
+        };
+
+        // Dynamische Krümmung während des Schlages
+        const bend=Math.sin(t*Math.PI)*42;
+
+        const control={
+          x:(pivot.x+tip.x)/2-(dy/distance)*bend,
+          y:(pivot.y+tip.y)/2+(dx/distance)*bend-20
+        };
+
+        const points=[];
+
+        // Gebogene Kabelbahn berechnen
+        for(let i=0;i<=18;i++){
+
+          const u=i/18;
+          const inv=1-u;
+
+          const x=
+            inv*inv*pivot.x+
+            2*inv*u*control.x+
+            u*u*tip.x;
+
+          const y=
+            inv*inv*pivot.y+
+            2*inv*u*control.y+
+            u*u*tip.y;
+
+          points.push(new Phaser.Geom.Point(x,y));
+        }
+
+        // Dunkle Kabelummantelung
+        effect.lineStyle(8,0x382344,1);
+        effect.strokePoints(points,false);
+
+        // Violette Kabeloberfläche
+        effect.lineStyle(4,0x8654a8,1);
+        effect.strokePoints(points,false);
+
+        // Einschlag am Ende des Schlages
+        if(t>0.82){
+
+          const impactAlpha=(t-0.82)/0.18;
+
+          effect.lineStyle(4,0xe8caff,impactAlpha);
+
+          effect.lineBetween(
+            tip.x-18,tip.y-12,
+            tip.x+18,tip.y+12
+          );
+
+          effect.lineBetween(
+            tip.x+12,tip.y-20,
+            tip.x-12,tip.y+18
+          );
+        }
+      };
+
+      // Schneller Schlag nach unten
+      this.tweens.add({
+        targets:state,
+        progress:1,
+        duration:190,
+        ease:'Cubic.easeIn',
+        onUpdate:draw,
+
+        onComplete:()=>{
+
+          this.tweens.add({
+            targets:state,
+            alpha:0,
+            duration:110,
+            onUpdate:draw,
+            onComplete:()=>effect.destroy()
+          });
+        }
+      });
+
+    }
+
+    createPeitscheEffect(direction){
+
+      const origin=this.iso(
+        this.player.x,
+        this.player.y
+      );
+
+      // Tatsächliche Angriffsrichtung übernehmen
+      const dirLength=Math.hypot(direction.x,direction.y);
+
+      const dx=dirLength>0 ? direction.x/dirLength : 1;
+      const dy=dirLength>0 ? direction.y/dirLength : 0;
+
+      // Senkrechte zur Angriffsrichtung
+      const px=-dy;
+      const py=dx;
+
+      // Kabelansatz an VISO
+      const pivot={
+        x:origin.x,
+        y:origin.y-20
+      };
+
+      const range=this.peitscheRange || 255;
+
+      const state={
+        progress:0,
+        alpha:1
+      };
+
+      const effect=this.add.graphics().setDepth(30002);
+
+      this.uiCamera.ignore(effect);
+
+      const draw=()=>{
+
+        effect.clear();
+
+        const t=state.progress;
+
+        // Kabelspitze schwingt quer zur Angriffsrichtung
+        const sweep=Math.cos(Math.PI*t)*range*0.48;
+
+        const tipWorldX=
+          this.player.x+dx*range+px*sweep;
+
+        const tipWorldY=
+          this.player.y+dy*range+py*sweep;
+
+        const tipProjected=this.iso(tipWorldX,tipWorldY);
+
+        const tip={
+          x:tipProjected.x,
+          y:tipProjected.y-20
+        };
+
+        // Kontrollpunkt erzeugt eine dynamische Peitschenkurve
+        const control={
+          x:(pivot.x+tip.x)/2+px*55,
+          y:(pivot.y+tip.y)/2+py*55-35
+        };
+
+        const points=[];
+
+        for(let i=0;i<=30;i++){
+
+          const u=i/30;
+          const inv=1-u;
+
+          const x=
+            inv*inv*pivot.x+
+            2*inv*u*control.x+
+            u*u*tip.x;
+
+          const y=
+            inv*inv*pivot.y+
+            2*inv*u*control.y+
+            u*u*tip.y;
+
+          points.push(new Phaser.Geom.Point(x,y));
+        }
+
+        // Dunkle Kabelummantelung
+        effect.lineStyle(8,0x382344,state.alpha);
+        effect.strokePoints(points,false);
+
+        // Violette Kabeloberfläche
+        effect.lineStyle(4,0x8654a8,state.alpha);
+        effect.strokePoints(points,false);
+
+        // Kleine Kabelmarkierungen
+        for(let i=2;i<points.length-1;i+=3){
+
+          const a=points[i-1];
+          const b=points[i+1];
+
+          const vx=b.x-a.x;
+          const vy=b.y-a.y;
+          const len=Math.max(1,Math.hypot(vx,vy));
+
+          const nx=-vy/len;
+          const ny=vx/len;
+
+          effect.lineStyle(2,0xc39bd8,state.alpha);
+
+          effect.lineBetween(
+            points[i].x-nx*4,
+            points[i].y-ny*4,
+            points[i].x+nx*4,
+            points[i].y+ny*4
+          );
+        }
+      };
+
+      // Schneller seitlicher Peitschenschwung
+      this.tweens.add({
+        targets:state,
+        progress:1,
+        duration:260,
+        ease:'Sine.easeInOut',
+        onUpdate:draw,
+
+        onComplete:()=>{
+          this.tweens.add({
+            targets:state,
+            alpha:0,
+            duration:100,
+            onUpdate:draw,
+            onComplete:()=>effect.destroy()
+          });
+        }
+      });
+    }
+
+    
+    createWirbelEffect(){
+
+      // Radius orientiert sich an der tatsächlichen Angriffsreichweite
+      const radius=this.wirbelRadius || 150;
+
+      // Zwei getrennte Grafikobjekte für zwei Kabel
+      const cableBack=this.add.graphics();
+      const cableFront=this.add.graphics();
+
+      // Hinteres Kabel hinter VISO zeichnen
+      cableBack.setDepth(this.playerView.depth-1);
+
+      // Vorderes Kabel vor VISO zeichnen
+      cableFront.setDepth(this.playerView.depth+1);
+
+      this.uiCamera.ignore(cableBack);
+      this.uiCamera.ignore(cableFront);
+
+      const state={
+        progress:0,
+        alpha:1
+      };
+
+      // Zeichnet ein einzelnes Kabel
+      const drawCable=(
+        graphics,
+        startAngle,
+        endAngle,
+        cableRadius,
+        heightOffset,
+        progress
+      )=>{
+
+        graphics.clear();
+
+        if(progress<=0)return;
+
+        const points=[];
+        const segments=24;
+
+        const currentEnd=
+          startAngle+(endAngle-startAngle)*progress;
+
+        for(let i=0;i<=segments;i++){
+
+          const t=i/segments;
+
+          const angle=
+            startAngle+(currentEnd-startAngle)*t;
+
+          const p=this.iso(
+            this.player.x+Math.cos(angle)*cableRadius,
+            this.player.y+Math.sin(angle)*cableRadius
+          );
+
+          p.y+=heightOffset;
+
+          points.push(new Phaser.Geom.Point(p.x,p.y));
+        }
+
+        // Dunkle Kabelummantelung
+        graphics.lineStyle(8,0x382344,1);
+        graphics.strokePoints(points,false);
+
+        // Violette Kabeloberfläche
+        graphics.lineStyle(4,0x8654a8,1);
+        graphics.strokePoints(points,false);
+
+        // Sichtbare Kabelenden
+        const first=points[0];
+        const last=points[points.length-1];
+
+        graphics.fillStyle(
+          0xe8caff,
+          state.alpha
+        );
+
+        graphics.fillCircle(first.x,first.y,4);
+        graphics.fillCircle(last.x,last.y,4);
+
+      };
+
+      const draw=()=>{
+
+        // Kabel 1: untere Halbkreisbewegung
+        drawCable(
+          cableBack,
+          Math.PI,
+          0,
+          radius,
+          -14,
+          state.progress
+        );
+
+        // Kabel 2: obere Halbkreisbewegung
+        drawCable(
+          cableFront,
+          0,
+          -Math.PI,
+          radius*0.82,
+          14,
+          state.progress
+        );
+
+      };
+
+      // Beide Kabel schlagen gleichzeitig aus
+      this.tweens.add({
+        targets:state,
+        progress:1,
+        duration:320,
+        ease:'Cubic.easeOut',
+        onUpdate:draw,
+
+        onComplete:()=>{
+
+          this.tweens.add({
+            targets:state,
+            alpha:0,
+            duration:140,
+            onUpdate:draw,
+
+            onComplete:()=>{
+              cableBack.destroy();
+              cableFront.destroy();
+            }
+          });
+
+        }
+      });
+
+    }
+
+
+    performAttack(){
+      if(this.playerDead||this.attackCooldown>0)return;
+      const target=this.findNearestEnemy();
+      if(!target){this.showFloatingText(this.player.x,this.player.y,'KEIN ZIEL!','#f4d18c');return;}
+      if(target.distance>this.attackRange){this.showFloatingText(this.player.x,this.player.y,'Zu weit!','#f4d18c');return;}
+      this.attackCooldown=1/this.attackRate;
+      this.lastFacing={x:(target.enemy.x-this.player.x)/target.distance,y:(target.enemy.y-this.player.y)/target.distance};
+      this.damageEnemy(target.enemy,20,'#d9b9f4');
+      this.createCableEffect(target.enemy);
+    }
+
+    performPeitsche(){
+      if(this.playerDead||this.peitscheCooldown>0)return;
+      const target=this.findNearestEnemy(this.peitscheRange);
+      if(!target){this.showFloatingText(this.player.x,this.player.y,'PEITSCHE: ZU WEIT!','#f4d18c');return;}
+      const direction={x:(target.enemy.x-this.player.x)/target.distance,y:(target.enemy.y-this.player.y)/target.distance};
+      this.lastFacing=direction;
+      const facingAngle=Math.atan2(direction.y,direction.x);
+      const hit=[];
+      for(const enemy of this.enemies){
+        if(!enemy.alive)continue;
+        const dx=enemy.x-this.player.x,dy=enemy.y-this.player.y;
+        const distance=Math.hypot(dx,dy);
+        if(distance>this.peitscheRange)continue;
+        const angle=Math.atan2(dy,dx);
+        const difference=Math.atan2(Math.sin(angle-facingAngle),Math.cos(angle-facingAngle));
+        if(Math.abs(difference)<=this.peitscheHalfAngle)hit.push(enemy);
+      }
+      if(!hit.length){this.showFloatingText(this.player.x,this.player.y,'NICHT GETROFFEN!','#f4d18c');return;}
+      this.peitscheCooldown=this.peitscheMaxCooldown;
+      this.createPeitscheEffect(direction);
+      hit.forEach(enemy=>this.damageEnemy(enemy,this.peitscheDamage,'#d9b9f4'));
+      this.showFloatingText(this.player.x,this.player.y,'PEITSCHE!','#e6d3ff');
+    }
+
+    performWirbel(){
+      if(this.playerDead||this.wirbelCooldown>0)return;
+      const hit=this.enemies.filter(enemy=>enemy.alive&&Phaser.Math.Distance.Between(this.player.x,this.player.y,enemy.x,enemy.y)<=this.wirbelRadius);
+      if(!hit.length){this.showFloatingText(this.player.x,this.player.y,'AUSSER REICHWEITE!','#a9e7ed');return;}
+      this.wirbelCooldown=this.wirbelMaxCooldown;
+      this.createWirbelEffect();
+      hit.forEach(enemy=>this.damageEnemy(enemy,this.wirbelDamage,'#d9b9f4'));
+      this.showFloatingText(this.player.x,this.player.y,'WIRBEL!','#e6d3ff');
+    }
+
+    damagePlayer(amount){
+      if(this.playerDead||this.playerInvulnerable>0)return;
+      this.player.hp=Math.max(0,this.player.hp-amount);this.playerInvulnerable=0.45;
+      this.showFloatingText(this.player.x,this.player.y,`−${amount}`,'#ff8b79');
+      this.tweens.add({targets:this.playerView,alpha:0.35,yoyo:true,repeat:2,duration:65,onComplete:()=>this.playerView.setAlpha(1)});
+      if(this.player.hp<=0){this.playerDead=true;this.combatMessage=this.add.text(0,0,'VISO IST DEFEKT',{fontSize:'30px',fontStyle:'bold',color:'#ff8b79',stroke:'#172329',strokeThickness:6}).setOrigin(0.5).setScrollFactor(0).setDepth(500);this.hud.add(this.combatMessage);this.combatMessage.setPosition(this.scale.width/2,this.scale.height/2);}
+      this.updatePlayerHud();
+    }
+
+    updateEnemy(dt){
+      for(const enemy of this.enemies){
+        if(!enemy.alive||this.playerDead)continue;
+        const dx=this.player.x-enemy.x,dy=this.player.y-enemy.y,dist=Math.hypot(dx,dy);
+        if(dist>enemy.attackRange){
+          const step=enemy.speed*dt,move=Math.min(step,Math.max(0,dist-enemy.attackRange+4));
+          const nx=enemy.x+dx/dist*move,ny=enemy.y+dy/dist*move;
+          let blocked=false;
+          for(const o of this.obstacles){if(Math.abs(nx-o.x)<o.hw+enemy.radius&&Math.abs(ny-o.y)<o.hh+enemy.radius){blocked=true;break;}}
+          if(!blocked){enemy.x=nx;enemy.y=ny;}
+        } else {
+          enemy.attackCooldown-=dt;
+          if(enemy.attackCooldown<=0){enemy.attackCooldown=1.2;this.damagePlayer(10);this.showFloatingText(enemy.x,enemy.y,'SCHLAG!','#ffb18e');}
+        }
+        this.updateEnemyView(enemy);
+      }
+      this.updateEnemyHealthBar();
+    }
+
+    updateAbilityButtons(){
+      if(this.attackBtn)this.attackBtn.setAlpha(this.attackCooldown>0?0.48:1);
+      if(this.peitscheBtn){
+        const cooling=this.peitscheCooldown>0;
+        this.peitscheBtn.setFillStyle(cooling?0x6b5942:0xc58a43,cooling?0.78:0.92);
+        this.peitscheLabel.setAlpha(cooling?0.65:1);
+        this.peitscheCooldownText.setText(cooling?`${this.peitscheCooldown.toFixed(1)}s`:'BEREIT');
+        this.peitscheCooldownText.setAlpha(cooling?0.9:0.75);
+      }
+      if(this.wirbelBtn){
+        const cooling=this.wirbelCooldown>0;
+        this.wirbelBtn.setFillStyle(cooling?0x34545a:0x428e9b,cooling?0.78:0.92);
+        this.wirbelLabel.setAlpha(cooling?0.65:1);
+        this.wirbelCooldownText.setText(cooling?`${this.wirbelCooldown.toFixed(1)}s`:'BEREIT');
+        this.wirbelCooldownText.setAlpha(cooling?0.9:0.75);
+      }
+    }
+
+    update(_,delta){
+      const dt=Math.min(delta/1000,0.04);
+      this.attackCooldown=Math.max(0,this.attackCooldown-dt);
+      this.peitscheCooldown=Math.max(0,this.peitscheCooldown-dt);
+      this.wirbelCooldown=Math.max(0,this.wirbelCooldown-dt);
+      this.playerInvulnerable=Math.max(0,this.playerInvulnerable-dt);
+      if(Phaser.Input.Keyboard.JustDown(this.keys.SPACE))this.performAttack();
+      if(Phaser.Input.Keyboard.JustDown(this.keys.Q))this.performPeitsche();
+      if(Phaser.Input.Keyboard.JustDown(this.keys.E))this.performWirbel();
+      let dx=0,dy=0;
       if(this.keys.A.isDown||this.keys.LEFT.isDown)dx-=1;if(this.keys.D.isDown||this.keys.RIGHT.isDown)dx+=1;
       if(this.keys.W.isDown||this.keys.UP.isDown)dy-=1;if(this.keys.S.isDown||this.keys.DOWN.isDown)dy+=1;
       if(this.joy.active){dx=this.joy.dx;dy=this.joy.dy;}
-
-      // Input is expressed in screen directions (W/up must move visually upward).
-      // Convert the desired screen-space vector back into the isometric world axes.
       const screenLen=Math.hypot(dx,dy);
       if(screenLen>0){
-        dx/=screenLen; dy/=screenLen;
-        const screenDx=dx, screenDy=dy;
+        dx/=screenLen;dy/=screenLen;
+        const screenDx=dx,screenDy=dy;
         dx=screenDx/(2*ISO_X)+screenDy/(2*ISO_Y);
         dy=-screenDx/(2*ISO_X)+screenDy/(2*ISO_Y);
+        const facingLength=Math.hypot(dx,dy)||1;
+        this.lastFacing={x:dx/facingLength,y:dy/facingLength};
       }
-      let nx=this.player.x+dx*this.player.speed*dt, ny=this.player.y+dy*this.player.speed*dt;
-      nx=Phaser.Math.Clamp(nx,145,WORLD_W-145); ny=Phaser.Math.Clamp(ny,145,WORLD_H-145);
-      // Simple logical-space obstacle collision
-      const r=this.player.radius;
-      for(const o of this.obstacles){ if(Math.abs(nx-o.x)<o.hw+r && Math.abs(this.player.y-o.y)<o.hh+r)nx=this.player.x; if(Math.abs(this.player.x-o.x)<o.hw+r && Math.abs(ny-o.y)<o.hh+r)ny=this.player.y; }
-      this.player.x=nx;this.player.y=ny;
-      const p=this.iso(nx,ny); this.playerView.setPosition(p.x,p.y);
-      this.playerView.setDepth(p.y+10000);
-      const bob=screenLen>0?Math.sin(this.time.now/95)*2:Math.sin(this.time.now/420)*1.2;
-      this.playerView.setY(p.y+bob);
+      if(!this.playerDead){
+        let nx=this.player.x+dx*this.player.speed*dt,ny=this.player.y+dy*this.player.speed*dt;
+        nx=Phaser.Math.Clamp(nx,145,WORLD_W-145);ny=Phaser.Math.Clamp(ny,145,WORLD_H-145);
+        const r=this.player.radius;
+        for(const o of this.obstacles){if(Math.abs(nx-o.x)<o.hw+r&&Math.abs(this.player.y-o.y)<o.hh+r)nx=this.player.x;if(Math.abs(this.player.x-o.x)<o.hw+r&&Math.abs(ny-o.y)<o.hh+r)ny=this.player.y;}
+        this.player.x=nx;this.player.y=ny;
+      }
+      const p=this.iso(this.player.x,this.player.y);this.playerView.setPosition(p.x,p.y);this.playerView.setDepth(p.y+10000);
+      const bob=screenLen>0?Math.sin(this.time.now/95)*2:Math.sin(this.time.now/420)*1.2;this.playerView.setY(p.y+bob);
+      this.updateEnemy(dt);
+      this.updateAbilityButtons();
     }
   }
-  if(typeof Phaser === 'undefined'){ document.getElementById('load-error').style.display='block'; return; }
+
+  if(typeof Phaser==='undefined'){document.getElementById('load-error').style.display='block';return;}
   const config={type:Phaser.AUTO,parent:'game',width:W,height:H,backgroundColor:'#26343a',scale:{mode:Phaser.Scale.RESIZE,autoCenter:Phaser.Scale.CENTER_BOTH},render:{antialias:true,pixelArt:false,roundPixels:false},scene:[MainScene]};
-  const game = new Phaser.Game(config);
-
-  // Mobile-Browser melden nach dem ersten Drehen die neue Fenstergröße gelegentlich verzögert.
-  // Mehrere Resize-Signale stellen sicher, dass Canvas, Kamera und Touch-UI nachziehen.
-  const syncViewport = () => {
-    const width = Math.max(1, Math.round(window.visualViewport?.width || window.innerWidth));
-    const height = Math.max(1, Math.round(window.visualViewport?.height || window.innerHeight));
-    game.scale.resize(width, height);
-    game.scale.refresh();
-  };
-
-  // Nach Wechsel in oder aus dem Vollbildmodus
-  // die gesamte Spielfläche neu berechnen.
-  document.addEventListener('fullscreenchange', () => {
-    requestAnimationFrame(() => {
-      requestAnimationFrame(syncViewport);
-    });
-  });
-
-  window.addEventListener('resize', syncViewport, { passive:true });
-  window.addEventListener('orientationchange', () => {
-    requestAnimationFrame(() => requestAnimationFrame(syncViewport));
-    setTimeout(syncViewport, 250);
-    setTimeout(syncViewport, 700);
-  }, { passive:true });
-  if (window.visualViewport) {
-    window.visualViewport.addEventListener('resize', syncViewport, { passive:true });
-  }
+  const game=new Phaser.Game(config);
+  const syncViewport=()=>{const width=Math.max(1,Math.round(window.visualViewport?.width||window.innerWidth));const height=Math.max(1,Math.round(window.visualViewport?.height||window.innerHeight));game.scale.resize(width,height);game.scale.refresh();};
+  document.addEventListener('fullscreenchange',()=>{requestAnimationFrame(()=>requestAnimationFrame(syncViewport));});
+  window.addEventListener('resize',syncViewport,{passive:true});
+  window.addEventListener('orientationchange',()=>{requestAnimationFrame(()=>requestAnimationFrame(syncViewport));setTimeout(syncViewport,250);setTimeout(syncViewport,700);},{passive:true});
+  if(window.visualViewport)window.visualViewport.addEventListener('resize',syncViewport,{passive:true});
   requestAnimationFrame(syncViewport);
 })();
 </script>
