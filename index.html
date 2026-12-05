@@ -41,7 +41,8 @@
       this.updateCameraZoom(this.scale.width, this.scale.height);
       this.keys = this.input.keyboard.addKeys('W,A,S,D,UP,DOWN,LEFT,RIGHT,SHIFT');
       this.makeTouchControls();
-      this.titleText = this.add.text(10, 10,'RobaRogue - Scrap Happens!',{  fontFamily: 'Arial', fontSize: '10px', color: '#d5e0e5', stroke: '#17212b', strokeThickness: 3}).setScrollFactor(0).setDepth(100);      this.scale.on('resize', size => {
+      this.titleText = this.add.text(10, 10,'RobaRogue - Scrap Happens!',{  fontFamily: 'Arial', fontSize: '10px', color: '#d5e0e5', stroke: '#17212b', strokeThickness: 3}).setScrollFactor(0).setDepth(100);
+      this.scale.on('resize', size => {
         this.updateCameraZoom(size.width, size.height);
       });
     }
@@ -119,15 +120,12 @@
       // Label
       const label=this.add.text(0,2,'VISO',{fontSize:'9px',fontStyle:'bold',color:'#26343a'}).setOrigin(0.5); c.add(label);
     }
-    pointerToUi(x, y) {
-    const cam = this.cameras.main;
-    const zoom = Math.max(0.01, cam.zoom);
-
-    return {
-        x: cam.centerX + (x - cam.centerX) / zoom,
-        y: cam.centerY + (y - cam.centerY) / zoom
-    };
-  }
+      pointerToUi(x, y) {
+      return {
+        x: x,
+        y: y
+      };
+    }
 
 
     async toggleFullscreen() {
@@ -209,6 +207,36 @@
       this.fullscreenBtn.on('pointerdown',()=>{
         this.toggleFullscreen();
       });
+      // Alle HUD-Elemente in den gemeinsamen UI-Container verschieben
+      this.touchUI.add([
+        this.zoomTest,
+        this.attackBtn,
+        this.attackLabel,
+        this.fullscreenBtn
+      ]);
+
+      // Auch den Spieltitel in den UI-Container verschieben
+      if (this.titleText) {
+        this.touchUI.add(this.titleText);
+      }
+      // Separate Kamera für die Benutzeroberfläche
+      this.uiCamera = this.cameras.add(
+        0,
+        0,
+        this.scale.width,
+        this.scale.height
+      );
+
+      this.uiCamera.setZoom(1);
+      this.uiCamera.setScroll(0, 0);
+
+      // Hauptkamera zeichnet keine UI
+      this.cameras.main.ignore(this.touchUI);
+
+      // UI-Kamera zeichnet keine Spielwelt
+      this.uiCamera.ignore(
+        this.children.list.filter(obj => obj !== this.touchUI)
+      );
 
       // Auf Änderungen des Vollbildstatus reagieren
       document.addEventListener('fullscreenchange', () => {
@@ -239,21 +267,16 @@
         const w = this.scale.width;
         const h = this.scale.height;
 
-        const zoom = this.cameras.main.zoom;
         const mobile =
           window.matchMedia('(pointer: coarse)').matches &&
           w > h;
 
-        // Zoom-Ausgleich:
-        // Bei kleinerem Kamerazoom werden die Abstände größer.
-        const compensation = 1 / zoom;
-
         if (mobile) {
           // Smartphone: Positionen relativ zu den Bildschirmrändern
-          const leftOffset = 60 * compensation;
-          const rightOffset = 60 * compensation;
-          const bottomOffset = 60 * compensation;
-          const topOffset = 18 * compensation;
+          const leftOffset = 60;
+          const rightOffset = 60;
+          const bottomOffset = 60;
+          const topOffset = 18;
 
           // Zoom-Testbutton vorübergehend oben mittig
           this.zoomTest.setPosition(
@@ -305,7 +328,18 @@
       };
 
 
-      place(); this.scale.on('resize',place);
+      place();
+
+      this.scale.on('resize', () => {
+        this.uiCamera.setViewport(
+          0,
+          0,
+          this.scale.width,
+          this.scale.height
+        );
+
+        place();
+      });
             this.input.on('pointerdown',p=>{
         if(!this.joy.active && p.x < this.scale.width*0.52 && p.y > this.scale.height*0.42){
           this.joy.active=true;
