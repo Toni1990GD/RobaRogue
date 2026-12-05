@@ -166,23 +166,41 @@
       this.input.on('pointerup',p=>{if(this.joy.active && p.id===this.joy.id){this.joy.active=false;this.joy.dx=0;this.joy.dy=0;this.joyBase.setPosition(this.joy.homeX,this.joy.homeY);this.joyKnob.setPosition(this.joy.homeX,this.joy.homeY);}});
       this.input.on('pointerupoutside',p=>{if(this.joy.active && p.id===this.joy.id){this.joy.active=false;this.joy.dx=0;this.joy.dy=0;this.joyBase.setPosition(this.joy.homeX,this.joy.homeY);this.joyKnob.setPosition(this.joy.homeX,this.joy.homeY);}});
     }
+
     updateJoy(p){
-      const ui = this.pointerToUi(p.x,p.y);
+    const ui = this.pointerToUi(p.x,p.y);
 
-      const dx = ui.x - this.joyBase.x;
-      const dy = ui.y - this.joyBase.y;
+    const dx = ui.x - this.joyBase.x;
+    const dy = ui.y - this.joyBase.y;
 
-      const len = Math.max(1,Math.hypot(dx,dy));
-      const m = Math.min(34,len);
+    const len = Math.hypot(dx,dy);
+    const deadzone = 12;
+    const maxDistance = 34;
 
-      this.joy.dx = dx/len*(m/34);
-      this.joy.dy = dy/len*(m/34);
-
-      this.joyKnob.setPosition(
-        this.joyBase.x + dx/len*m,
-        this.joyBase.y + dy/len*m
-      );
+    // Innerhalb der Deadzone bleibt VISO stehen.
+    if(len <= deadzone){
+      this.joy.dx = 0;
+      this.joy.dy = 0;
+      this.joyKnob.setPosition(this.joyBase.x,this.joyBase.y);
+      return;
     }
+
+    // Bewegung erst außerhalb der Deadzone berechnen.
+    const activeDistance = Math.min(len - deadzone,maxDistance - deadzone);
+    const strength = activeDistance / (maxDistance - deadzone);
+
+    this.joy.dx = dx / len * strength;
+    this.joy.dy = dy / len * strength;
+
+    // Joystick-Anzeige bleibt auf maximal 34 Pixel begrenzt.
+    const visualDistance = Math.min(len,maxDistance);
+
+    this.joyKnob.setPosition(
+      this.joyBase.x + dx/len*visualDistance,
+      this.joyBase.y + dy/len*visualDistance
+    );
+  }
+
     update(_,delta) {
       const dt=Math.min(delta/1000,0.04); let dx=0,dy=0;
       if(this.keys.A.isDown||this.keys.LEFT.isDown)dx-=1;if(this.keys.D.isDown||this.keys.RIGHT.isDown)dx+=1;
