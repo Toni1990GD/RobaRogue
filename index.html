@@ -10,8 +10,34 @@
   * { box-sizing: border-box; }
   html, body { margin:0; width:100%; height:100%; overflow:hidden; background:#17212b; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; touch-action:none; }
   #game { width:100%; height:100%; display:flex; align-items:center; justify-content:center; }
-  #game canvas { display:block; width:100%; height:100%; object-fit:contain; }
-  #hint { position:fixed; left:12px; top:10px; z-index:5; color:#dce7ed; background:#101820c9; border:1px solid #ffffff22; border-radius:10px; padding:7px 10px; font-size:12px; pointer-events:none; }
+  #game canvas { display:block; width:100%; height:100%; object-fit:contain; }  
+  #hint {
+    position: fixed;
+    left: 12px;
+    top: 10px;
+    z-index: 5;
+    color: #dce7ed;
+    background: #101820c9;
+    border: 1px solid #ffffff22;
+    border-radius: 10px;
+    padding: 7px 10px;
+    font-size: 12px;
+    pointer-events: none;
+  }
+
+  /* Kompakter Hinweis auf Smartphones im Querformat */
+  @media (pointer: coarse) and (orientation: landscape) {
+    #hint {
+      left: 10px;
+      top: calc(env(safe-area-inset-top, 0px) + 8px);
+      max-width: 58vw;
+      padding: 5px 8px;
+      font-size: clamp(10px, 1.35vw, 13px);
+      line-height: 1.2;
+      border-radius: 8px;
+    }
+  }
+
   #rotate { display:none; position:fixed; inset:0; z-index:10; background:#17212b; color:#fff; align-items:center; justify-content:center; text-align:center; padding:28px; }
   /* Entscheidend ist das tatsächliche Seitenverhältnis des sichtbaren Browserfensters,
      nicht die teils verzögert aktualisierte Orientation-Angabe des Smartphones. */
@@ -212,15 +238,57 @@
       });
 
 
+      
       const place=()=>{
-        const w=this.scale.width,h=this.scale.height;
-        this.joy.homeX=92; this.joy.homeY=h-91;
-        this.joyBase.setPosition(this.joy.homeX,this.joy.homeY);
-        this.joyKnob.setPosition(this.joy.homeX,this.joy.homeY);
-        this.attackBtn.setPosition(w-86,h-88);
-        this.attackLabel.setPosition(w-86,h-88);
-        this.fullscreenBtn.setPosition(w-18,18);
+        const w=this.scale.width;
+        const h=this.scale.height;
+
+        const mobile =
+          window.matchMedia('(pointer: coarse)').matches &&
+          w > h;
+
+        if(mobile){
+          // Smartphone: Bedienelemente weiter nach innen setzen
+          const sidePosition = Math.min(w*0.25,w/2-80);
+
+          this.joy.homeX = sidePosition;
+          this.joy.homeY = h-95;
+
+          this.attackBtn.setPosition(
+            w-sidePosition,
+            h-95
+          );
+
+          this.attackLabel.setPosition(
+            w-sidePosition,
+            h-95
+          );
+
+          // Vollbild-Button mit Abstand zum Bildschirmrand
+          this.fullscreenBtn.setPosition(w-42,40);
+
+        } else {
+          // PC: bisherige Anordnung unverändert lassen
+          this.joy.homeX = 92;
+          this.joy.homeY = h-91;
+
+          this.attackBtn.setPosition(w-86,h-88);
+          this.attackLabel.setPosition(w-86,h-88);
+
+          this.fullscreenBtn.setPosition(w-18,18);
+        }
+
+        this.joyBase.setPosition(
+          this.joy.homeX,
+          this.joy.homeY
+        );
+
+        this.joyKnob.setPosition(
+          this.joy.homeX,
+          this.joy.homeY
+        );
       };
+
       place(); this.scale.on('resize',place);
             this.input.on('pointerdown',p=>{
         if(!this.joy.active && p.x < this.scale.width*0.52 && p.y > this.scale.height*0.42){
