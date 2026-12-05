@@ -132,6 +132,21 @@
         y: cam.centerY + (y - cam.centerY) / zoom
     };
   }
+
+    toggleFullscreen() {
+      const element = document.documentElement;
+
+      if (!document.fullscreenElement) {
+        if (element.requestFullscreen) {
+          element.requestFullscreen().catch(err => {
+            console.warn('Vollbild konnte nicht aktiviert werden:', err);
+          });
+        }
+      } else {
+        document.exitFullscreen();
+      }
+    }
+
     makeTouchControls() {
       this.touchUI=this.add.container(0,0).setScrollFactor(0).setDepth(200);
       this.joyBase=this.add.circle(92,0,48,0x0b141a,0.45).setStrokeStyle(3,0xffffff,0.28).setScrollFactor(0).setDepth(200);
@@ -140,6 +155,22 @@
       this.attackBtn=this.add.circle(0,0,34,0xd18a48,0.8).setStrokeStyle(3,0xffe1a5,0.8).setScrollFactor(0).setDepth(200);
       this.add.text(0,0,'KABEL',{fontSize:'10px',fontStyle:'bold',color:'#172329'}).setOrigin(0.5).setScrollFactor(0).setDepth(201).setData('attackLabel',true);
       this.attackLabel=this.children.list[this.children.list.length-1];
+      // Vollbild-Button
+      this.fullscreenBtn = this.add.text(0,0,'⛶',{
+        fontSize:'30px',
+        color:'#ffffff',
+        backgroundColor:'#263840',
+        padding:{left:9,right:9,top:3,bottom:3}
+      })
+      .setOrigin(0.5)
+      .setScrollFactor(0)
+      .setDepth(210)
+      .setInteractive();
+
+      this.fullscreenBtn.on('pointerdown',()=>{
+        this.toggleFullscreen();
+      });
+
       const place=()=>{
         const w=this.scale.width,h=this.scale.height;
         this.joy.homeX=92; this.joy.homeY=h-91;
@@ -147,6 +178,7 @@
         this.joyKnob.setPosition(this.joy.homeX,this.joy.homeY);
         this.attackBtn.setPosition(w-86,h-88);
         this.attackLabel.setPosition(w-86,h-88);
+        this.fullscreenBtn.setPosition(w-42,38);
       };
       place(); this.scale.on('resize',place);
             this.input.on('pointerdown',p=>{
