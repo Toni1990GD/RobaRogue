@@ -41,7 +41,7 @@
       this.updateCameraZoom(this.scale.width, this.scale.height);
       this.keys = this.input.keyboard.addKeys('W,A,S,D,UP,DOWN,LEFT,RIGHT,SHIFT');
       this.makeTouchControls();
-      this.add.text(10, 10, 'PROTOTYPE 0.5  ·  MOBILE FIXES', { fontFamily:'Arial', fontSize:'10px', color:'#d5e0e5', stroke:'#17212b', strokeThickness:3 }).setScrollFactor(0).setDepth(100);
+      this.add.text(10, 10, 'PROTOTYPE 0.6  ·  MOBILE FIXES', { fontFamily:'Arial', fontSize:'10px', color:'#d5e0e5', stroke:'#17212b', strokeThickness:3 }).setScrollFactor(0).setDepth(100);
       this.scale.on('resize', size => {
         this.updateCameraZoom(size.width, size.height);
       });
@@ -223,36 +223,38 @@
 
         if (mobile) {
           // Abstände passen sich dem Kamerazoom an
-          const sidePosition = Math.min(w * 0.15, w / 2 - 120);
+          const sidePosition = Math.min(w * 0.05, w / 2 - 160);
 
           this.joy.homeX = sidePosition * zoom;
-          this.joy.homeY = h - 95 * zoom;
+          this.joy.homeY = h - 60 * zoom;
 
           this.attackBtn.setPosition(
             w - sidePosition * zoom,
-            h - 95 * zoom
+            h - 60 * zoom
           );
 
           this.attackLabel.setPosition(
             w - sidePosition * zoom,
-            h - 95 * zoom
+            h - 60 * zoom
           );
 
-          this.fullscreenBtn.setPosition(w - 42, 40);
+          this.fullscreenBtn.setPosition(
+            w - sidePosition * zoom,40 * zoom
+          );
 
         } else {
           // PC-Positionen
-          this.joy.homeX = 92 / zoom;
-          this.joy.homeY = h - 91 / zoom;
+          this.joy.homeX = 92 * zoom;
+          this.joy.homeY = h - 91 * zoom;
 
           this.attackBtn.setPosition(
-            w - 86 / zoom,
-            h - 88 / zoom
+            w - 86 * zoom,
+            h - 88 * zoom
           );
 
           this.attackLabel.setPosition(
-            w - 86 / zoom,
-            h - 88 / zoom
+            w - 86 * zoom,
+            h - 88 * zoom
           );
 
           this.fullscreenBtn.setPosition(w - 18, 18);
