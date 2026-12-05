@@ -210,43 +210,52 @@
 
 
       
-      const place=()=>{
-        const w=this.scale.width;
-        const h=this.scale.height;
+
+      const place = () => {
+        const w = this.scale.width;
+        const h = this.scale.height;
+
+        const zoom = this.cameras.main.zoom;
 
         const mobile =
           window.matchMedia('(pointer: coarse)').matches &&
           w > h;
 
-        if(mobile){
-          // Smartphone: Bedienelemente weiter nach innen setzen
-          const sidePosition = Math.min(w*0.05,w/2-150);
+        if (mobile) {
+          // Abstände passen sich dem Kamerazoom an
+          const sidePosition = Math.min(w * 0.15, w / 2 - 120);
 
-          this.joy.homeX = sidePosition;
-          this.joy.homeY = h-65;
+          this.joy.homeX = sidePosition / zoom;
+          this.joy.homeY = h - 95 / zoom;
 
           this.attackBtn.setPosition(
-            w-sidePosition,
-            h-65
+            w - sidePosition / zoom,
+            h - 95 / zoom
           );
 
           this.attackLabel.setPosition(
-            w-sidePosition,
-            h-65
+            w - sidePosition / zoom,
+            h - 95 / zoom
           );
 
-          // Vollbild-Button mit Abstand zum Bildschirmrand
-          this.fullscreenBtn.setPosition(w-42,40);
+          this.fullscreenBtn.setPosition(w - 42, 40);
 
         } else {
-          // PC: bisherige Anordnung unverändert lassen
-          this.joy.homeX = 92;
-          this.joy.homeY = h-91;
+          // PC-Positionen
+          this.joy.homeX = 92 / zoom;
+          this.joy.homeY = h - 91 / zoom;
 
-          this.attackBtn.setPosition(w-86,h-88);
-          this.attackLabel.setPosition(w-86,h-88);
+          this.attackBtn.setPosition(
+            w - 86 / zoom,
+            h - 88 / zoom
+          );
 
-          this.fullscreenBtn.setPosition(w-18,18);
+          this.attackLabel.setPosition(
+            w - 86 / zoom,
+            h - 88 / zoom
+          );
+
+          this.fullscreenBtn.setPosition(w - 18, 18);
         }
 
         this.joyBase.setPosition(
