@@ -225,17 +225,17 @@
           // Abstände passen sich dem Kamerazoom an
           const sidePosition = Math.min(w * 0.15, w / 2 - 120);
 
-          this.joy.homeX = sidePosition / zoom;
-          this.joy.homeY = h - 95 / zoom;
+          this.joy.homeX = sidePosition * zoom;
+          this.joy.homeY = h - 95 * zoom;
 
           this.attackBtn.setPosition(
-            w - sidePosition / zoom,
-            h - 95 / zoom
+            w - sidePosition * zoom,
+            h - 95 * zoom
           );
 
           this.attackLabel.setPosition(
-            w - sidePosition / zoom,
-            h - 95 / zoom
+            w - sidePosition * zoom,
+            h - 95 * zoom
           );
 
           this.fullscreenBtn.setPosition(w - 42, 40);
