@@ -249,19 +249,19 @@
 
         if(mobile){
           // Smartphone: Bedienelemente weiter nach innen setzen
-          const sidePosition = Math.min(w*0.10,w/2-40);
+          const sidePosition = Math.min(w*0.05,w/2-120);
 
           this.joy.homeX = sidePosition;
-          this.joy.homeY = h-95;
+          this.joy.homeY = h-115;
 
           this.attackBtn.setPosition(
             w-sidePosition,
-            h-95
+            h-115
           );
 
           this.attackLabel.setPosition(
             w-sidePosition,
-            h-95
+            h-115
           );
 
           // Vollbild-Button mit Abstand zum Bildschirmrand
