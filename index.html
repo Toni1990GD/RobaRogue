@@ -165,6 +165,30 @@
 
     makeTouchControls() {
       this.touchUI=this.add.container(0,0).setScrollFactor(0).setDepth(200);
+
+      // Temporäre Zoom-Testbuttons
+      this.zoomTest = this.add.text(0, 0, 'ZOOM  -   +', {
+        fontSize: '18px',
+        color: '#ffffff',
+        backgroundColor: '#263746',
+        padding: { x: 12, y: 10 }
+      })
+      .setScrollFactor(0)
+      .setDepth(210)
+      .setInteractive();
+
+      this.zoomTest.on('pointerdown', (pointer, localX) => {
+        const camera = this.cameras.main;
+
+        if (localX < this.zoomTest.width / 2) {
+          camera.setZoom(Math.max(0.5, camera.zoom - 0.1));
+        } else {
+          camera.setZoom(Math.min(1.5, camera.zoom + 0.1));
+        }
+
+        place();
+      });
+
       this.joyBase=this.add.circle(92,0,48,0x0b141a,0.45).setStrokeStyle(3,0xffffff,0.28).setScrollFactor(0).setDepth(200);
       this.joyKnob=this.add.circle(92,0,21,0xc9e0dc,0.65).setStrokeStyle(2,0xffffff,0.5).setScrollFactor(0).setDepth(201);
       this.touchUI.add([this.joyBase,this.joyKnob]);
@@ -225,6 +249,8 @@
           // Abstände passen sich dem Kamerazoom an
           const sidePosition = Math.min(w * 0.05, w / 2 - 160);
 
+          this.zoomTest.setPosition(w / 2 - this.zoomTest.width / 2, 15);
+
           this.joy.homeX = sidePosition * zoom;
           this.joy.homeY = h - 60 * zoom;
 
@@ -239,7 +265,7 @@
           );
 
           this.fullscreenBtn.setPosition(
-            w - sidePosition * zoom,40 * zoom
+            w - sidePosition * zoom,60 * zoom
           );
 
         } else {
