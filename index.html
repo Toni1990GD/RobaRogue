@@ -10,34 +10,7 @@
   * { box-sizing: border-box; }
   html, body { margin:0; width:100%; height:100%; overflow:hidden; background:#17212b; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; touch-action:none; }
   #game { width:100%; height:100%; display:flex; align-items:center; justify-content:center; }
-  #game canvas { display:block; width:100%; height:100%; object-fit:contain; }  
-  #hint {
-    position: fixed;
-    left: 12px;
-    top: 10px;
-    z-index: 5;
-    color: #dce7ed;
-    background: #101820c9;
-    border: 1px solid #ffffff22;
-    border-radius: 10px;
-    padding: 7px 10px;
-    font-size: 12px;
-    pointer-events: none;
-  }
-
-  /* Kompakter Hinweis auf Smartphones im Querformat */
-  @media (pointer: coarse) and (orientation: landscape) {
-    #hint {
-      left: 10px;
-      top: calc(env(safe-area-inset-top, 0px) + 8px);
-      max-width: 58vw;
-      padding: 5px 8px;
-      font-size: clamp(10px, 1.35vw, 13px);
-      line-height: 1.2;
-      border-radius: 8px;
-    }
-  }
-
+  #game canvas { display:block; width:100%; height:100%; object-fit:contain; } 
   #rotate { display:none; position:fixed; inset:0; z-index:10; background:#17212b; color:#fff; align-items:center; justify-content:center; text-align:center; padding:28px; }
   /* Entscheidend ist das tatsächliche Seitenverhältnis des sichtbaren Browserfensters,
      nicht die teils verzögert aktualisierte Orientation-Angabe des Smartphones. */
@@ -46,7 +19,6 @@
 </head>
 <body>
 <div id="game"></div>
-<div id="hint">WASD / Pfeiltasten · Handy: linker Joystick</div>
 <div id="load-error" style="display:none;position:fixed;inset:0;z-index:50;background:#17212b;color:#fff;padding:10vh 8vw;font:16px/1.5 system-ui;text-align:center"><h2>RobaRogue konnte nicht gestartet werden</h2><p>Die Spielbibliothek konnte nicht geladen werden. Bitte prüfe deine Internetverbindung und lade die Seite anschließend neu.</p></div>
 <div id="rotate"><div><div style="font-size:42px">↻</div><h2>Bitte Handy drehen</h2><p>RobaRogue ist für das Querformat optimiert.</p></div></div>
 <script src="https://cdn.jsdelivr.net/npm/phaser@3.80.1/dist/phaser.min.js" onerror="document.getElementById('load-error').style.display='block'"></script>
@@ -69,8 +41,7 @@
       this.updateCameraZoom(this.scale.width, this.scale.height);
       this.keys = this.input.keyboard.addKeys('W,A,S,D,UP,DOWN,LEFT,RIGHT,SHIFT');
       this.makeTouchControls();
-      this.add.text(18, 18, 'ROBAROGUE  /  SCRAP HAPPENS!', { fontFamily:'Arial', fontSize:'17px', fontStyle:'bold', color:'#f7c75b', stroke:'#17212b', strokeThickness:4 }).setScrollFactor(0).setDepth(100);
-      this.add.text(18, 43, 'PROTOTYPE 0.5  ·  MOBILE FIXES', { fontFamily:'Arial', fontSize:'10px', color:'#d5e0e5', stroke:'#17212b', strokeThickness:3 }).setScrollFactor(0).setDepth(100);
+      this.add.text(10, 10, 'PROTOTYPE 0.5  ·  MOBILE FIXES', { fontFamily:'Arial', fontSize:'10px', color:'#d5e0e5', stroke:'#17212b', strokeThickness:3 }).setScrollFactor(0).setDepth(100);
       this.scale.on('resize', size => {
         this.updateCameraZoom(size.width, size.height);
       });
