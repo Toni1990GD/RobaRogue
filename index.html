@@ -44,7 +44,7 @@
       this.keys = this.input.keyboard.addKeys('W,A,S,D,UP,DOWN,LEFT,RIGHT,SHIFT');
       this.makeTouchControls();
       this.add.text(18, 18, 'ROBAROGUE  /  SCRAP HAPPENS!', { fontFamily:'Arial', fontSize:'17px', fontStyle:'bold', color:'#f7c75b', stroke:'#17212b', strokeThickness:4 }).setScrollFactor(0).setDepth(100);
-      this.add.text(18, 43, 'PROTOTYPE 0.4  ·  TEST FIXES', { fontFamily:'Arial', fontSize:'10px', color:'#d5e0e5', stroke:'#17212b', strokeThickness:3 }).setScrollFactor(0).setDepth(100);
+      this.add.text(18, 43, 'PROTOTYPE 0.4  ·  MOBILE FIXES', { fontFamily:'Arial', fontSize:'10px', color:'#d5e0e5', stroke:'#17212b', strokeThickness:3 }).setScrollFactor(0).setDepth(100);
       this.scale.on('resize', size => {
         this.updateCameraZoom(size.width, size.height);
       });
@@ -165,10 +165,7 @@
         this.joyBase,
         this.joyKnob
     ]);
-    this.touchUI.setPosition(
-    -this.cameras.main.scrollX,
-    -this.cameras.main.scrollY
-);
+
     this.attackBtn=this.add.circle(
         0,0,
         40,
@@ -223,20 +220,20 @@
         this.joy.active=true;
         this.joy.id=pointer.id;
 
-        const px = pointer.x;
-        const py = pointer.y;
+        const rect = this.game.canvas.getBoundingClientRect();
+
+        const px =
+        (pointer.event.clientX - rect.left) *
+        (this.scale.width / rect.width);
+
+        const py =
+        (pointer.event.clientY - rect.top) *
+        (this.scale.height / rect.height);
 
     this.joy.centerX = px;
     this.joy.centerY = py;
 
     this.joyBase.setPosition(px, py);
-     console.log(
-     "joyBase",
-     this.joyBase.x,
-     this.joyBase.y
-    );
-
-    console.log("touch", px, py, "base", this.joyBase.x, this.joyBase.y);
     this.joyKnob.setPosition(px, py);
 
         this.joyBase.setVisible(true);
@@ -251,8 +248,15 @@
         if(pointer.id!==this.joy.id)
             return;
 
-        const px = pointer.x;
-        const py = pointer.y;
+        const rect = this.game.canvas.getBoundingClientRect();
+
+        const px =
+            (pointer.event.clientX - rect.left) *
+            (this.scale.width / rect.width);
+
+        const py =
+            (pointer.event.clientY - rect.top) *
+            (this.scale.height / rect.height);
 
         let dx =
         px - this.joy.centerX;
@@ -318,10 +322,6 @@
 }
 
     update(_,delta) {
-        this.touchUI.setPosition(
-          -this.cameras.main.scrollX,
-          -this.cameras.main.scrollY
-      );
       const dt=Math.min(delta/1000,0.04); let dx=0,dy=0;
       if(this.keys.A.isDown||this.keys.LEFT.isDown)dx-=1;if(this.keys.D.isDown||this.keys.RIGHT.isDown)dx+=1;
       if(this.keys.W.isDown||this.keys.UP.isDown)dy-=1;if(this.keys.S.isDown||this.keys.DOWN.isDown)dy+=1;
@@ -358,8 +358,8 @@
   // Mobile-Browser melden nach dem ersten Drehen die neue Fenstergröße gelegentlich verzögert.
   // Mehrere Resize-Signale stellen sicher, dass Canvas, Kamera und Touch-UI nachziehen.
   const syncViewport = () => {
-    const width = window.innerWidth;
-    const height = window.innerHeight;
+    const width = Math.max(1, Math.round(window.visualViewport?.width || window.innerWidth));
+    const height = Math.max(1, Math.round(window.visualViewport?.height || window.innerHeight));
     game.scale.resize(width, height);
     game.scale.refresh();
   };
