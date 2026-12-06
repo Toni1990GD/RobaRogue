@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#17212b">
-<title>RobaRogue – Scrap Happens! | Prototype 0.7</title>
+<title>RobaRogue – Scrap Happens! | Prototype 0.8</title>
 <style>
   :root { color-scheme: dark; }
   * { box-sizing: border-box; }
@@ -35,9 +35,70 @@
       this.obstacles = [];
       this.joy = { active:false, id:null, x:0, y:0, dx:0, dy:0 };
       this.enemies = [
-        { x: 1130, y: 650, hp: 100, maxHp: 100, speed: 92, radius: 27, attackRange: 66, attackCooldown: 0, alive: true },
-        { x: 1240, y: 780, hp: 100, maxHp: 100, speed: 92, radius: 27, attackRange: 66, attackCooldown: 0.65, alive: true }
+        {
+          type:'crucibleCaster',
+          x:1130, y:650,
+          hp:85, maxHp:85,
+          speed:94, radius:25,
+          attackRange:430,
+          attackCooldown:1.0,
+          alive:true,
+          // Fernkampfverhalten
+          preferredRange:300,
+          minimumRange:230,
+          maximumRange:360,
+          shotDamage:12,
+          shotSpeed:340,
+          shotCooldown:2.8,
+          shotTelegraph:0.65,
+          shotState:'approach',
+          shotTimer:0,
+          shotDirX:0,
+          shotDirY:0
+        },
+
+        {
+          type:'slagLurker',
+          x:1240, y:780,
+          hp:85, maxHp:85,
+          speed:94, radius:25,
+          attackRange:66,
+          attackCooldown:0.65,
+          alive:true,
+          trailCooldown:0.9
+        },
+        {
+          type:'plungerCharger',
+          x:900, y:280,
+          hp:110, maxHp:110,
+          speed:105, radius:38,
+          attackRange:66,
+          attackCooldown:0,
+          alive:true,
+
+          // Verhalten des Plunger Chargers
+          chargeState:'approach',
+          chargeCooldown:0.5,
+          chargeStartRange:420,
+          chargeSpeed:560,
+          chargeDistance:390,
+          chargeDamage:18,
+          chargeTelegraph:0.85,
+          chargeRecovery:0.9,
+          chargeRest:1.4,
+          stateTimer:0,
+
+          // Richtung und verbleibende Strecke
+          chargeDirX:0,
+          chargeDirY:0,
+          chargeRemaining:0
+        }
       ];
+
+      this.crucibleProjectiles = [];
+      this.hazards = [];
+      this.heatDamageCooldown = 0;
+
       this.attackCooldown = 0;
       this.attackRate = 1.0;
       this.attackRange = 175;
@@ -63,7 +124,7 @@
 
       this.enemies.forEach(enemy => {
         enemy.view = this.add.container(0,0);
-        this.drawEnemy(enemy.view);
+        this.drawEnemy(enemy.view, enemy);
       });
       this.enemyHpGraphic = this.add.graphics();
 
@@ -89,70 +150,2973 @@
     }
     iso(x,y) { return project(x,y); }
 
+    
     drawFloor() {
-      const g = this.floor;
-      const corners = [[0,0],[WORLD_W,0],[WORLD_W,WORLD_H],[0,WORLD_H]].map(([x,y])=>this.iso(x,y));
-      g.fillStyle(0x46585a,1); g.lineStyle(5,0x26373b,1); g.beginPath(); g.moveTo(corners[0].x,corners[0].y); corners.slice(1).forEach(p=>g.lineTo(p.x,p.y)); g.closePath(); g.fillPath(); g.strokePath();
-      for (let x=0; x<=WORLD_W; x+=120) for (let y=0; y<=WORLD_H; y+=120) {
-        const p=this.iso(x,y), a=this.iso(x+120,y), b=this.iso(x,y+120), c=this.iso(x+120,y+120);
-        g.lineStyle(1,0x71817d,0.28); g.beginPath(); g.moveTo(p.x,p.y); g.lineTo(a.x,a.y); g.lineTo(c.x,c.y); g.lineTo(b.x,b.y); g.closePath(); g.strokePath();
+
+      const g=this.floor;
+
+      // -----------------------------------
+      // 1. Grundfläche der Fabrikhalle
+      // -----------------------------------
+
+      const corners=[
+        [0,0],
+        [WORLD_W,0],
+        [WORLD_W,WORLD_H],
+        [0,WORLD_H]
+      ].map(([x,y])=>this.iso(x,y));
+
+      g.fillStyle(0x20292d,1);
+      g.beginPath();
+      g.moveTo(corners[0].x,corners[0].y);
+
+      corners.slice(1).forEach(p=>{
+        g.lineTo(p.x,p.y);
+      });
+
+      g.closePath();
+      g.fillPath();
+
+      g.lineStyle(7,0x111a1e,1);
+      g.strokePath();
+
+
+      // -----------------------------------
+      // 2. Metallbodenplatten
+      // -----------------------------------
+
+      const tileSize=120;
+
+      for(let x=0;x<WORLD_W;x+=tileSize){
+
+        for(let y=0;y<WORLD_H;y+=tileSize){
+
+          const x2=Math.min(x+tileSize,WORLD_W);
+          const y2=Math.min(y+tileSize,WORLD_H);
+
+          const p=this.iso(x,y);
+          const a=this.iso(x2,y);
+          const b=this.iso(x,y2);
+          const c=this.iso(x2,y2);
+
+          const tileX=Math.floor(x/tileSize);
+          const tileY=Math.floor(y/tileSize);
+
+          const variant=(tileX+tileY)%4;
+
+          const colors=[
+            0x303a3e,
+            0x2b3539,
+            0x323c40,
+            0x293337
+          ];
+
+          g.fillStyle(colors[variant],1);
+
+          g.beginPath();
+          g.moveTo(p.x,p.y);
+          g.lineTo(a.x,a.y);
+          g.lineTo(c.x,c.y);
+          g.lineTo(b.x,b.y);
+          g.closePath();
+
+          g.fillPath();
+
+          // Dezente Plattennähte
+          g.lineStyle(
+            x%240===0 || y%240===0 ? 1.7 : 0.8,
+            0x81908b,
+            x%240===0 || y%240===0 ? 0.18 : 0.10
+          );
+
+          g.strokePath();
+        }
       }
-      for(let i=0;i<10;i++) { const p=this.iso(430+i*92,390); g.fillStyle(i%2?0xf2bd43:0x26343a,0.95); g.fillRect(p.x-4,p.y-2,8,7); }
+
+
+      // -----------------------------------
+      // 3. Verschraubungen der Bodenplatten
+      // -----------------------------------
+
+      for(let x=240;x<WORLD_W;x+=240){
+
+        for(let y=240;y<WORLD_H;y+=240){
+
+          const p=this.iso(x,y);
+
+          // Dunkle Schraubenfassung
+          g.fillStyle(0x151e22,0.9);
+          g.fillCircle(p.x,p.y,2.5);
+
+          // Metallischer Schraubenkopf
+          g.fillStyle(0x879397,0.65);
+          g.fillCircle(p.x,p.y,1.1);
+
+          g.lineStyle(0.7,0x202a2e,0.8);
+          g.lineBetween(
+            p.x-1.2,p.y,
+            p.x+1.2,p.y
+          );
+        }
+      }
+
+
+      // -----------------------------------
+      // 4. Gebrauchsspuren im Boden
+      // -----------------------------------
+
+      for(let i=0;i<38;i++){
+
+        const wx=150+((i*173)%1480);
+        const wy=130+((i*97)%1050);
+
+        const p=this.iso(wx,wy);
+
+        const length=8+(i%5)*3;
+        const slope=(i%2===0)?2:-2;
+
+        g.lineStyle(1,0xaab5ae,0.09);
+
+        g.lineBetween(
+          p.x-length/2,
+          p.y-1,
+          p.x+length/2,
+          p.y+slope
+        );
+      }
+
+
+      // -----------------------------------
+      // 5. Wartungs- und Bodenabdeckungen
+      // -----------------------------------
+
+      const floorPanels=[
+        [700,520],
+        [1080,760],
+        [850,300],
+        [560,760],
+        [1050,1050],
+        [800,180]
+      ];
+
+      for(const [x,y] of floorPanels){
+
+        const p=this.iso(x,y);
+
+        // Dunkler Wartungsdeckel
+        g.fillStyle(0x182226,0.9);
+        g.fillEllipse(p.x,p.y,58,27);
+
+        g.lineStyle(2,0x687579,0.8);
+        g.strokeEllipse(p.x,p.y,58,27);
+
+        // Innenfläche
+        g.fillStyle(0x354247,1);
+        g.fillEllipse(p.x,p.y,48,20);
+
+        // Gitterstreben
+        g.lineStyle(1.5,0x192327,0.95);
+
+        for(let i=-2;i<=2;i++){
+
+          g.lineBetween(
+            p.x-17,
+            p.y+i*4,
+            p.x+17,
+            p.y+i*4
+          );
+        }
+
+        // Befestigungsbolzen
+        g.fillStyle(0x9aa6a6,0.8);
+        g.fillCircle(p.x-23,p.y,1.5);
+        g.fillCircle(p.x+23,p.y,1.5);
+      }
     }
 
+    
     drawDecor() {
+
       const g=this.decor;
-      const machine=(x,y,w,h,color,label)=>{
-        const p=this.iso(x,y), top=this.iso(x+w,y), right=this.iso(x+w,y+h), left=this.iso(x,y+h);
-        g.fillStyle(0x111a1d,0.32); g.fillEllipse(p.x+5,p.y+28,(w+h)*ISO_X*0.9,32);
-        g.fillStyle(0x26343b,1); g.beginPath(); g.moveTo(left.x,left.y); g.lineTo(left.x,left.y+48); g.lineTo(right.x,right.y+48); g.lineTo(right.x,right.y); g.closePath(); g.fillPath();
-        g.fillStyle(color,1); g.beginPath(); g.moveTo(p.x,p.y-24); g.lineTo(top.x,top.y-24); g.lineTo(right.x,right.y-24); g.lineTo(left.x,left.y-24); g.closePath(); g.fillPath();
-        g.lineStyle(3,0x172329,1); g.strokePath();
-        g.fillStyle(0x172329,0.9); g.fillRoundedRect((p.x+right.x)/2-18,(p.y+right.y)/2-10,36,24,4);
-        g.fillStyle(0x8be0cf,1); g.fillCircle((p.x+right.x)/2-7,(p.y+right.y)/2+2,3); g.fillCircle((p.x+right.x)/2+7,(p.y+right.y)/2+2,3);
-        if(label) { const t=this.add.text(p.x+10,p.y-46,label,{fontSize:'11px',fontStyle:'bold',color:'#f5f0d7',backgroundColor:'#172329',padding:{x:5,y:3}}); t.setOrigin(0.5); }
-        this.obstacles.push({x:x+w/2,y:y+h/2,hw:w/2-14,hh:h/2-14});
+
+
+      // -----------------------------------
+      // Allgemeine Zeichenfunktionen
+      // -----------------------------------
+
+      const polygon=(points,fill,alpha=1,outline=0x11191d,lineWidth=2)=>{
+
+        g.fillStyle(fill,alpha);
+
+        g.beginPath();
+        g.moveTo(points[0].x,points[0].y);
+
+        for(let i=1;i<points.length;i++){
+          g.lineTo(points[i].x,points[i].y);
+        }
+
+        g.closePath();
+        g.fillPath();
+
+        if(lineWidth>0){
+          g.lineStyle(lineWidth,outline,1);
+          g.strokePath();
+        }
       };
-      machine(310,260,210,150,0x477f83,'TEMPERIERGERÄT');
-      machine(1260,260,220,170,0x9a7046,'PUMPE');
-      machine(390,900,260,150,0x577c9c,'STEUERSCHRANK');
-      machine(1190,900,250,180,0x8c5c58,'HYDRAULIK');
-      g.lineStyle(18,0x26383e,1); let p=this.iso(650,180), q=this.iso(1120,180); g.lineBetween(p.x,p.y,q.x,q.y);
-      g.lineStyle(9,0xc17a45,1); g.lineBetween(p.x,p.y-3,q.x,q.y-3);
-      p=this.iso(760,1120); q=this.iso(1040,1120); g.lineStyle(14,0x26383e,1); g.lineBetween(p.x,p.y,q.x,q.y); g.lineStyle(6,0x4c9eaa,1); g.lineBetween(p.x,p.y-2,q.x,q.y-2);
-      const barrier=(x1,y1,x2,y2)=>{const a=this.iso(x1,y1),b=this.iso(x2,y2);g.lineStyle(12,0x263238,1);g.lineBetween(a.x,a.y,b.x,b.y);g.lineStyle(4,0xe6b94e,1);g.lineBetween(a.x,a.y-5,b.x,b.y-5);};
-      barrier(100,100,1700,100); barrier(100,1200,1700,1200); barrier(100,100,100,1200); barrier(1700,100,1700,1200);
-      for(const [x,y] of [[700,520],[1080,760],[850,300],[560,760]]) { const a=this.iso(x,y); g.lineStyle(2,0x25363b,0.9); g.strokeEllipse(a.x,a.y,58,25); for(let i=-2;i<=2;i++)g.lineBetween(a.x-20,a.y+i*4,a.x+20,a.y+i*4); }
+
+
+      // Isometrische Box mit Höhe und Sockel
+      const isoBox=(
+        x,y,w,h,height,
+        topColor,
+        frontColor,
+        sideColor,
+        baseZ=0
+      )=>{
+
+        const point=(px,py,z)=>{
+          const p=this.iso(px,py);
+          return {x:p.x,y:p.y-z};
+        };
+
+        const groundCenter=this.iso(
+          x+w/2,
+          y+h/2
+        );
+
+        // Bodenschatten
+        g.fillStyle(0x090f12,0.32);
+        g.fillEllipse(
+          groundCenter.x+4,
+          groundCenter.y+15,
+          (w+h)*ISO_X*0.75,
+          (w+h)*ISO_Y*0.35
+        );
+
+        const lower=[
+          point(x,y,baseZ),
+          point(x+w,y,baseZ),
+          point(x+w,y+h,baseZ),
+          point(x,y+h,baseZ)
+        ];
+
+        const upper=[
+          point(x,y,baseZ+height),
+          point(x+w,y,baseZ+height),
+          point(x+w,y+h,baseZ+height),
+          point(x,y+h,baseZ+height)
+        ];
+
+        // Rechte Seitenfläche
+        polygon([
+          lower[1],
+          lower[2],
+          upper[2],
+          upper[1]
+        ],sideColor,1,0x10181c,2.5);
+
+        // Vorderseite
+        polygon([
+          lower[3],
+          lower[2],
+          upper[2],
+          upper[3]
+        ],frontColor,1,0x10181c,2.5);
+
+        // Maschinenoberseite
+        polygon(
+          upper,
+          topColor,
+          1,
+          0x11191d,
+          2.5
+        );
+
+        return {
+          center:groundCenter,
+          top:upper,
+          lower:lower
+        };
+      };
+
+
+      // Maschinen in die Kollisionsliste eintragen
+      const addObstacle=(x,y,w,h,padding=18)=>{
+
+        this.obstacles.push({
+          x:x+w/2,
+          y:y+h/2,
+          hw:w/2-padding,
+          hh:h/2-padding
+        });
+      };
+
+
+      // Englische Maschinenbeschriftung
+      const addLabel=(x,y,text)=>{
+
+        const p=this.iso(x,y);
+
+        const label=this.add.text(
+          p.x,
+          p.y-145,
+          text,
+          {
+            fontFamily:'Arial',
+            fontSize:'10px',
+            fontStyle:'bold',
+            color:'#d4e0df',
+            backgroundColor:'#172329',
+            padding:{x:6,y:3}
+          }
+        ).setOrigin(0.5);
+
+        label.setDepth(5);
+      };
+
+
+      // -----------------------------------
+      // 1. Sicherheitsbereiche am Boden
+      // -----------------------------------
+
+      const safetyZone=(x,y,w,h)=>{
+
+        const pts=[
+          this.iso(x,y),
+          this.iso(x+w,y),
+          this.iso(x+w,y+h),
+          this.iso(x,y+h)
+        ];
+
+        // Dezente dunkle Markierungsfläche
+        polygon(
+          pts,
+          0x151d20,
+          0.12,
+          0x151d20,
+          0
+        );
+
+        // Gelbe Sicherheitslinie
+        g.lineStyle(3,0xe2b542,0.75);
+
+        for(let i=0;i<4;i++){
+
+          const a=pts[i];
+          const b=pts[(i+1)%4];
+
+          g.lineBetween(a.x,a.y,b.x,b.y);
+        }
+
+        // Unterbrochene Warnmarkierungen
+        const start=this.iso(x+20,y+h);
+        const end=this.iso(x+w-20,y+h);
+
+        for(let i=0;i<9;i++){
+
+          const t=i/9;
+          const next=(i+0.5)/9;
+
+          const a={
+            x:Phaser.Math.Linear(start.x,end.x,t),
+            y:Phaser.Math.Linear(start.y,end.y,t)
+          };
+
+          const b={
+            x:Phaser.Math.Linear(start.x,end.x,next),
+            y:Phaser.Math.Linear(start.y,end.y,next)
+          };
+
+          g.lineStyle(3,i%2===0?0xe5b544:0x172125,0.9);
+          g.lineBetween(a.x,a.y,b.x,b.y);
+        }
+      };
+
+
+      // -----------------------------------
+      // 2. Große Aluminium-Druckgießmaschine
+      // -----------------------------------
+
+      const drawCastingPress=(x,y)=>{
+
+        const w=280;
+        const h=220;
+
+        // Sicherheitsbereich
+        safetyZone(x-35,y-30,w+70,h+70);
+
+        // Schwerer Maschinenunterbau
+        isoBox(
+          x,y,w,h,
+          28,
+          0x465257,
+          0x273238,
+          0x1c272c
+        );
+
+        // Hauptgehäuse
+        isoBox(
+          x+18,y+18,
+          w-36,h-36,
+          132,
+          0x46545a,
+          0x29353a,
+          0x1b252a,
+          28
+        );
+
+        const center=this.iso(
+          x+w/2,
+          y+h/2
+        );
+
+        const topY=center.y-160;
+
+
+        // Oberer Pressenholm
+        g.fillStyle(0x151e22,1);
+        g.fillRoundedRect(
+          center.x-99,
+          topY+5,
+          198,
+          27,
+          5
+        );
+
+        g.fillStyle(0x647176,1);
+        g.fillRoundedRect(
+          center.x-92,
+          topY+8,
+          184,
+          12,
+          3
+        );
+
+        g.lineStyle(2,0x8c999b,0.8);
+        g.lineBetween(
+          center.x-84,
+          topY+9,
+          center.x+84,
+          topY+9
+        );
+
+
+        // Hydraulischer Schließzylinder
+        g.fillStyle(0x11191d,1);
+        g.fillRoundedRect(
+          center.x-43,
+          topY-21,
+          86,
+          27,
+          8
+        );
+
+        g.fillStyle(0x66757a,1);
+        g.fillRoundedRect(
+          center.x-32,
+          topY-19,
+          64,
+          14,
+          5
+        );
+
+        // Kolbenstange
+        g.fillStyle(0x9ca9a8,1);
+        g.fillRoundedRect(
+          center.x-5,
+          topY-3,
+          10,
+          22,
+          3
+        );
+
+
+        // Zwei massive Führungsständer
+        for(const side of [-1,1]){
+
+          const px=center.x+side*76;
+
+          g.fillStyle(0x111a1e,1);
+          g.fillRoundedRect(
+            px-12,
+            topY+20,
+            24,
+            118,
+            4
+          );
+
+          g.fillStyle(0x677579,1);
+          g.fillRoundedRect(
+            px-6,
+            topY+24,
+            12,
+            107,
+            3
+          );
+
+          g.lineStyle(1.5,0x9ca8a8,0.8);
+          g.lineBetween(
+            px-3,
+            topY+27,
+            px-3,
+            topY+126
+          );
+
+          // Führungsschuhe
+          g.fillStyle(0x202c31,1);
+          g.fillRoundedRect(
+            px-15,
+            topY+64,
+            30,
+            18,
+            3
+          );
+
+          g.lineStyle(1,0x8b999b,0.8);
+          g.strokeRoundedRect(
+            px-15,
+            topY+64,
+            30,
+            18,
+            3
+          );
+        }
+
+
+        // -----------------------------------
+        // Werkzeug- und Formbereich
+        // -----------------------------------
+
+        // Hintere Werkzeugplatte
+        g.fillStyle(0x11191d,1);
+        g.fillRoundedRect(
+          center.x-57,
+          topY+41,
+          114,
+          77,
+          4
+        );
+
+        // Linke Werkzeughälfte
+        g.fillStyle(0x687579,1);
+        g.fillRoundedRect(
+          center.x-51,
+          topY+46,
+          48,
+          65,
+          3
+        );
+
+        // Rechte Werkzeughälfte
+        g.fillStyle(0x45535a,1);
+        g.fillRoundedRect(
+          center.x+3,
+          topY+46,
+          48,
+          65,
+          3
+        );
+
+        // Trennfuge der Druckgussform
+        g.lineStyle(3,0x141c20,1);
+        g.lineBetween(
+          center.x,
+          topY+47,
+          center.x,
+          topY+111
+        );
+
+        // Formkontur
+        g.lineStyle(2,0x94a1a1,0.65);
+        g.strokeRoundedRect(
+          center.x-34,
+          topY+58,
+          68,
+          42,
+          4
+        );
+
+        // Untere Werkzeugplatte
+        g.fillStyle(0x182226,1);
+        g.fillRoundedRect(
+          center.x-91,
+          topY+119,
+          182,
+          17,
+          3
+        );
+
+        g.fillStyle(0x687579,1);
+        g.fillRoundedRect(
+          center.x-82,
+          topY+121,
+          164,
+          7,
+          2
+        );
+
+
+        // -----------------------------------
+        // Einspritzeinheit
+        // -----------------------------------
+
+        g.fillStyle(0x11191d,1);
+        g.fillRoundedRect(
+          center.x-145,
+          topY+65,
+          77,
+          27,
+          7
+        );
+
+        g.fillStyle(0x56646a,1);
+        g.fillRoundedRect(
+          center.x-137,
+          topY+69,
+          61,
+          17,
+          5
+        );
+
+        g.fillStyle(0x919d9d,1);
+        g.fillRoundedRect(
+          center.x-82,
+          topY+75,
+          29,
+          8,
+          3
+        );
+
+        // Einspritzdüse
+        g.fillStyle(0x9aa7a7,1);
+        g.fillTriangle(
+          center.x-54,topY+75,
+          center.x-42,topY+79,
+          center.x-54,topY+83
+        );
+
+
+        // -----------------------------------
+        // Frontseitige Maschinensteuerung
+        // -----------------------------------
+
+        const panelX=center.x+104;
+        const panelY=topY+82;
+
+        g.fillStyle(0x10191d,1);
+        g.fillRoundedRect(
+          panelX-24,
+          panelY-34,
+          43,
+          66,
+          4
+        );
+
+        g.fillStyle(0x0b2635,1);
+        g.fillRoundedRect(
+          panelX-19,
+          panelY-28,
+          33,
+          25,
+          2
+        );
+
+        // Technische Anzeige
+        g.lineStyle(1,0x40a7c7,0.85);
+        g.lineBetween(panelX-15,panelY-20,panelX+9,panelY-20);
+        g.lineBetween(panelX-15,panelY-13,panelX+4,panelY-13);
+
+        // Bedientaster
+        for(let i=0;i<3;i++){
+
+          g.fillStyle(
+            i===0?0x3d9ac8:0x303b40,
+            1
+          );
+
+          g.fillCircle(
+            panelX-11+i*12,
+            panelY+12,
+            3
+          );
+        }
+
+
+        // Gelbe Warnmarkierungen
+        g.fillStyle(0xe4b33f,0.95);
+        g.fillRect(
+          center.x-91,
+          topY+138,
+          182,
+          5
+        );
+
+        g.lineStyle(1,0x11191d,0.8);
+        for(let i=0;i<17;i++){
+
+          const sx=center.x-88+i*11;
+
+          g.lineBetween(
+            sx,
+            topY+138,
+            sx+5,
+            topY+143
+          );
+        }
+
+
+        addObstacle(x,y,w,h,22);
+        addLabel(x+w/2,y+h/2,'DIE CASTING PRESS 01');
+      };
+
+
+      // -----------------------------------
+      // 3. Schmelzofen
+      // -----------------------------------
+
+      const drawMeltFurnace=(x,y)=>{
+
+        const w=190;
+        const h=160;
+
+        safetyZone(x-28,y-25,w+56,h+55);
+
+        // Unterbau
+        isoBox(
+          x,y,w,h,
+          22,
+          0x596165,
+          0x29343a,
+          0x1b252a
+        );
+
+        // Ofengehäuse
+        isoBox(
+          x+12,y+12,
+          w-24,h-24,
+          92,
+          0x596166,
+          0x30383b,
+          0x20292d,
+          22
+        );
+
+        const center=this.iso(
+          x+w/2,
+          y+h/2
+        );
+
+        const topY=center.y-114;
+
+
+        // Kamin / Abluft
+        g.fillStyle(0x172125,1);
+        g.fillRoundedRect(
+          center.x+45,
+          topY-86,
+          38,
+          90,
+          5
+        );
+
+        g.fillStyle(0x566369,1);
+        g.fillRoundedRect(
+          center.x+51,
+          topY-82,
+          26,
+          83,
+          3
+        );
+
+        g.fillStyle(0x10191d,1);
+        g.fillRoundedRect(
+          center.x+42,
+          topY-89,
+          44,
+          9,
+          3
+        );
+
+
+        // Ofenöffnung
+        g.fillStyle(0x11191d,1);
+        g.fillEllipse(
+          center.x-17,
+          topY+5,
+          91,
+          43
+        );
+
+        // Metallischer Ofenrand
+        g.fillStyle(0x6a7475,1);
+        g.fillEllipse(
+          center.x-17,
+          topY+1,
+          79,
+          34
+        );
+
+        g.lineStyle(3,0x20292d,1);
+        g.strokeEllipse(
+          center.x-17,
+          topY+1,
+          79,
+          34
+        );
+
+        // Dunkler Schmelzraum
+        g.fillStyle(0x211c18,1);
+        g.fillEllipse(
+          center.x-17,
+          topY+1,
+          64,
+          25
+        );
+
+        // Flüssiges Aluminium
+        g.fillStyle(0xa83c1a,1);
+        g.fillEllipse(
+          center.x-17,
+          topY+1,
+          52,
+          18
+        );
+
+        g.fillStyle(0xf16a25,1);
+        g.fillEllipse(
+          center.x-20,
+          topY-2,
+          36,
+          11
+        );
+
+        g.fillStyle(0xffbb52,0.9);
+        g.fillEllipse(
+          center.x-25,
+          topY-4,
+          18,
+          5
+        );
+
+        // Warmer Lichtschein
+        g.fillStyle(0xff6a24,0.12);
+        g.fillEllipse(
+          center.x-17,
+          topY+2,
+          105,
+          49
+        );
+
+
+        // Fronttür des Ofens
+        g.fillStyle(0x11191d,1);
+        g.fillRoundedRect(
+          center.x-39,
+          topY+39,
+          76,
+          53,
+          4
+        );
+
+        g.fillStyle(0x424e53,1);
+        g.fillRoundedRect(
+          center.x-32,
+          topY+45,
+          62,
+          40,
+          3
+        );
+
+        g.lineStyle(2,0x11191d,1);
+        g.strokeRoundedRect(
+          center.x-32,
+          topY+45,
+          62,
+          40,
+          3
+        );
+
+        // Türgriff
+        g.fillStyle(0xabb5b3,1);
+        g.fillRoundedRect(
+          center.x+21,
+          topY+58,
+          5,
+          15,
+          2
+        );
+
+        // Temperaturanzeige
+        g.fillStyle(0x11191d,1);
+        g.fillRoundedRect(
+          center.x+52,
+          topY+43,
+          24,
+          22,
+          2
+        );
+
+        g.fillStyle(0x8b3525,1);
+        g.fillRoundedRect(
+          center.x+56,
+          topY+47,
+          16,
+          12,
+          2
+        );
+
+        g.fillStyle(0xff923c,1);
+        g.fillRect(
+          center.x+59,
+          topY+50,
+          10,
+          3
+        );
+
+
+        addObstacle(x,y,w,h,18);
+        addLabel(x+w/2,y+h/2,'MELT FURNACE');
+      };
+
+
+      // -----------------------------------
+      // 4. Hydraulikaggregat
+      // -----------------------------------
+
+      const drawHydraulicUnit=(x,y)=>{
+
+        const w=190;
+        const h=125;
+
+        // Unterbau
+        isoBox(
+          x,y,w,h,
+          20,
+          0x4a565b,
+          0x283238,
+          0x192328
+        );
+
+        // Maschinengehäuse
+        isoBox(
+          x+10,y+10,
+          w-20,h-20,
+          65,
+          0x455258,
+          0x29343a,
+          0x202a2f,
+          20
+        );
+
+        const center=this.iso(
+          x+w/2,
+          y+h/2
+        );
+
+        const topY=center.y-87;
+
+
+        // Zwei Druckspeicher
+        for(const side of [-1,1]){
+
+          const px=center.x+side*36;
+
+          g.fillStyle(0x151e22,1);
+          g.fillRoundedRect(
+            px-12,
+            topY-52,
+            24,
+            59,
+            9
+          );
+
+          g.fillStyle(0x68767a,1);
+          g.fillRoundedRect(
+            px-9,
+            topY-49,
+            18,
+            52,
+            7
+          );
+
+          g.fillStyle(0x303b40,1);
+          g.fillEllipse(
+            px,
+            topY-48,
+            18,
+            7
+          );
+
+          g.lineStyle(1,0x9aa6a5,0.7);
+          g.lineBetween(
+            px-5,
+            topY-37,
+            px-5,
+            topY-5
+          );
+
+          // Anschluss am Druckspeicher
+          g.fillStyle(0x161f23,1);
+          g.fillRoundedRect(
+            px-4,
+            topY+1,
+            8,
+            12,
+            2
+          );
+        }
+
+
+        // Pumpenmotor
+        g.fillStyle(0x11191d,1);
+        g.fillRoundedRect(
+          center.x-20,
+          topY+13,
+          66,
+          34,
+          5
+        );
+
+        g.fillStyle(0x536168,1);
+        g.fillRoundedRect(
+          center.x-14,
+          topY+18,
+          53,
+          24,
+          4
+        );
+
+        // Motorlüftung
+        g.lineStyle(2,0x1b2529,0.95);
+
+        for(let i=0;i<5;i++){
+
+          g.lineBetween(
+            center.x-9+i*9,
+            topY+20,
+            center.x-9+i*9,
+            topY+39
+          );
+        }
+
+
+        // Hydraulikleitungen
+        g.lineStyle(7,0x11191d,1);
+
+        g.lineBetween(
+          center.x-35,
+          topY-2,
+          center.x-35,
+          topY+21
+        );
+
+        g.lineBetween(
+          center.x+35,
+          topY-2,
+          center.x+35,
+          topY+21
+        );
+
+        g.lineStyle(3,0xb27443,1);
+
+        g.lineBetween(
+          center.x-35,
+          topY-2,
+          center.x-35,
+          topY+21
+        );
+
+        g.lineStyle(2,0x8d999a,0.8);
+        g.lineBetween(
+          center.x+35,
+          topY-2,
+          center.x+35,
+          topY+21
+        );
+
+
+        // Befestigungsschrauben
+        g.fillStyle(0xa2adac,1);
+
+        for(const sx of [-76,76]){
+          for(const sy of [-9,9]){
+            g.fillCircle(
+              center.x+sx,
+              topY+sy+35,
+              2
+            );
+          }
+        }
+
+
+        addObstacle(x,y,w,h,18);
+        addLabel(x+w/2,y+h/2,'HYDRAULIC POWER UNIT');
+      };
+
+
+      // -----------------------------------
+      // 5. Schaltschrankbereich
+      // -----------------------------------
+
+      const drawControlCabinets=(x,y)=>{
+
+        const w=190;
+        const h=125;
+
+        isoBox(
+          x,y,w,h,
+          20,
+          0x687377,
+          0x303a3f,
+          0x1d282d
+        );
+
+        isoBox(
+          x+8,y+8,
+          w-16,h-16,
+          88,
+          0x879293,
+          0x455156,
+          0x28343a,
+          20
+        );
+
+        const center=this.iso(
+          x+w/2,
+          y+h/2
+        );
+
+        const topY=center.y-108;
+
+
+        // Drei Schranktüren
+        for(let i=0;i<3;i++){
+
+          const px=center.x-66+i*47;
+
+          g.fillStyle(0x29353a,1);
+          g.fillRoundedRect(
+            px-20,
+            topY+23,
+            41,
+            72,
+            3
+          );
+
+          g.fillStyle(0xc0c9c5,0.9);
+          g.fillRoundedRect(
+            px-17,
+            topY+26,
+            35,
+            66,
+            2
+          );
+
+          g.lineStyle(1,0x5c696c,1);
+          g.strokeRoundedRect(
+            px-17,
+            topY+26,
+            35,
+            66,
+            2
+          );
+
+          // Türgriff
+          g.fillStyle(0x273237,1);
+          g.fillRoundedRect(
+            px+10,
+            topY+55,
+            3,
+            18,
+            1
+          );
+
+          // Lüftungsschlitze
+          g.lineStyle(1.2,0x4d5a5e,0.9);
+
+          for(let k=0;k<4;k++){
+
+            g.lineBetween(
+              px-11,
+              topY+79+k*3,
+              px+5,
+              topY+79+k*3
+            );
+          }
+        }
+
+        // HMI auf dem mittleren Schaltschrank
+        g.fillStyle(0x11191d,1);
+        g.fillRoundedRect(
+          center.x-25,
+          topY+37,
+          39,
+          30,
+          3
+        );
+
+        g.fillStyle(0x103044,1);
+        g.fillRoundedRect(
+          center.x-21,
+          topY+41,
+          31,
+          22,
+          2
+        );
+
+        g.lineStyle(1,0x48a9c5,0.8);
+        g.lineBetween(
+          center.x-17,
+          topY+47,
+          center.x+5,
+          topY+47
+        );
+
+        g.lineBetween(
+          center.x-17,
+          topY+53,
+          center.x,
+          topY+53
+        );
+
+        // Statusleuchten
+        g.fillStyle(0x39bb78,1);
+        g.fillCircle(center.x+31,topY+42,3);
+
+        g.fillStyle(0xe2b33e,1);
+        g.fillCircle(center.x+31,topY+52,3);
+
+        g.fillStyle(0xc4473b,1);
+        g.fillCircle(center.x+31,topY+62,3);
+
+
+        addObstacle(x,y,w,h,18);
+        addLabel(x+w/2,y+h/2,'CONTROL CABINETS');
+      };
+
+
+      // -----------------------------------
+      // 6. Maschinen auf der Spielfläche
+      // -----------------------------------
+
+      drawCastingPress(240,190);
+      drawMeltFurnace(1160,220);
+      drawHydraulicUnit(500,900);
+      drawControlCabinets(1280,900);
+
+
+      // -----------------------------------
+      // 7. Rohrleitungen oberhalb der Halle
+      // -----------------------------------
+
+      const drawPipe=(
+        x1,y1,x2,y2,
+        elevation,
+        width,
+        color
+      )=>{
+
+        const a=this.iso(x1,y1);
+        const b=this.iso(x2,y2);
+
+        a.y-=elevation;
+        b.y-=elevation;
+
+        // Dunkle Rohrhalterung / Schatten
+        g.lineStyle(
+          width+8,
+          0x11191d,
+          1
+        );
+
+        g.lineBetween(
+          a.x,a.y,
+          b.x,b.y
+        );
+
+        // Rohrkörper
+        g.lineStyle(
+          width,
+          color,
+          1
+        );
+
+        g.lineBetween(
+          a.x,a.y,
+          b.x,b.y
+        );
+
+        // Metallischer Lichtreflex
+        g.lineStyle(
+          2,
+          0xa2adab,
+          0.65
+        );
+
+        g.lineBetween(
+          a.x,
+          a.y-width*0.2,
+          b.x,
+          b.y-width*0.2
+        );
+
+        // Rohrschellen
+        for(let i=1;i<7;i++){
+
+          const t=i/7;
+
+          const sx=Phaser.Math.Linear(a.x,b.x,t);
+          const sy=Phaser.Math.Linear(a.y,b.y,t);
+
+          g.lineStyle(4,0x1a2429,1);
+          g.lineBetween(
+            sx,sy-width/2-2,
+            sx,sy+width/2+2
+          );
+
+          g.lineStyle(1.5,0x778387,0.75);
+          g.lineBetween(
+            sx,sy-width/2-2,
+            sx,sy+width/2+2
+          );
+        }
+      };
+
+      // Hauptleitung entlang der Hallendecke
+      drawPipe(
+        560,145,
+        1160,145,
+        105,
+        16,
+        0x53656b
+      );
+
+      // Abzweig zum Schmelzofen
+      drawPipe(
+        1160,145,
+        1160,390,
+        105,
+        13,
+        0x9b5b39
+      );
+
+      // Kühl- und Rücklaufleitung
+      drawPipe(
+        1160,390,
+        1580,390,
+        75,
+        11,
+        0x477f88
+      );
+
+      // -----------------------------------
+      // 8. Bodenleitungen und Kabelkanäle
+      // -----------------------------------
+
+      const drawFloorPipe=(x1,y1,x2,y2,color)=>{
+
+        const a=this.iso(x1,y1);
+        const b=this.iso(x2,y2);
+
+        g.lineStyle(17,0x151e22,0.95);
+        g.lineBetween(a.x,a.y,b.x,b.y);
+
+        g.lineStyle(10,color,1);
+        g.lineBetween(a.x,a.y,b.x,b.y);
+
+        g.lineStyle(2,0x879294,0.65);
+        g.lineBetween(
+          a.x,
+          a.y-2,
+          b.x,
+          b.y-2
+        );
+      };
+
+      drawFloorPipe(
+        680,1120,
+        1080,1120,
+        0x536167
+      );
+
+      drawFloorPipe(
+        1520,580,
+        1520,820,
+        0x8c5637
+      );
+
+      // -----------------------------------
+      // 9. Sicherheitsabsperrungen
+      // -----------------------------------
+
+      const barrier=(x1,y1,x2,y2)=>{
+
+        const a=this.iso(x1,y1);
+        const b=this.iso(x2,y2);
+
+        // Dunkler Querholm
+        g.lineStyle(12,0x151e22,1);
+        g.lineBetween(a.x,a.y,b.x,b.y);
+
+        // Gelbe Sicherheitskante
+        g.lineStyle(4,0xe3b444,1);
+        g.lineBetween(
+          a.x,a.y-5,
+          b.x,b.y-5
+        );
+
+        // Stützpfosten
+        for(let i=0;i<=8;i++){
+
+          const t=i/8;
+
+          const px=Phaser.Math.Linear(a.x,b.x,t);
+          const py=Phaser.Math.Linear(a.y,b.y,t);
+
+          g.lineStyle(5,0x141d21,1);
+          g.lineBetween(
+            px,
+            py-1,
+            px,
+            py+17
+          );
+
+          g.fillStyle(0x687579,1);
+          g.fillCircle(px,py+17,3);
+        }
+      };
+
+      // Hallenbegrenzung
+      barrier(100,100,1700,100);
+      barrier(100,1200,1700,1200);
+      barrier(100,100,100,1200);
+      barrier(1700,100,1700,1200);
+
+      // -----------------------------------
+      // 10. Einzelne Bodenabläufe
+      // -----------------------------------
+
+      const floorDrain=(x,y)=>{
+
+        const p=this.iso(x,y);
+
+        g.fillStyle(0x151e22,0.95);
+        g.fillEllipse(
+          p.x,p.y,
+          70,30
+        );
+
+        g.fillStyle(0x364247,1);
+        g.fillEllipse(
+          p.x,p.y,
+          61,24
+        );
+
+        g.lineStyle(2,0x121a1e,1);
+        g.strokeEllipse(
+          p.x,p.y,
+          70,30
+        );
+
+        g.lineStyle(2,0x131b1f,1);
+
+        for(let i=-3;i<=3;i++){
+
+          g.lineBetween(
+            p.x-24,
+            p.y+i*3,
+            p.x+24,
+            p.y+i*3
+          );
+        }
+
+        g.fillStyle(0x8d9999,0.8);
+        g.fillCircle(p.x-28,p.y,1.5);
+        g.fillCircle(p.x+28,p.y,1.5);
+      };
+
+      floorDrain(690,460);
+      floorDrain(1050,870);
+      floorDrain(850,1080);
     }
 
     drawViso(c) {
-      const g=this.add.graphics(); c.add(g);
-      g.fillStyle(0x101719,0.32); g.fillEllipse(0,25,82,31);
-      g.fillStyle(0x26343a,1); g.fillRoundedRect(-43,-16,17,28,7); g.fillRoundedRect(26,-16,17,28,7);
-      g.fillStyle(0xd7a64b,1); g.fillCircle(-35,14,7); g.fillCircle(35,14,7);
-      g.fillStyle(0x26353b,1); g.fillRoundedRect(-35,-48,70,76,13);
-      g.fillStyle(0xe4e8df,1); g.fillRoundedRect(-31,-53,62,69,11);
-      g.lineStyle(4,0x9ca9a2,1); g.strokeRoundedRect(-31,-53,62,69,11);
-      g.fillStyle(0x263d46,1); g.fillRoundedRect(-23,-43,46,34,6);
-      g.fillStyle(0x73d7c6,1); g.fillRoundedRect(-18,-38,36,24,4);
-      g.fillStyle(0x173039,1); g.fillEllipse(-8,-27,5,8); g.fillEllipse(8,-27,5,8);
-      g.fillStyle(0xf1a75b,1); g.fillCircle(-22,-1,3); g.fillCircle(22,-1,3);
-      g.fillStyle(0x25343a,1); g.fillRoundedRect(-23,12,17,14,5); g.fillRoundedRect(6,12,17,14,5);
-      g.lineStyle(4,0x347e9a,1); g.strokeCircle(0,-57,8); g.lineStyle(2,0xb7e1d8,1); g.strokeCircle(0,-57,4);
-      const label=this.add.text(0,2,'VISO',{fontSize:'9px',fontStyle:'bold',color:'#26343a'}).setOrigin(0.5); c.add(label);
+
+      const g=this.add.graphics();
+      c.add(g);
+
+
+      // -----------------------------------
+      // 1. Bodenschatten
+      // -----------------------------------
+
+      g.fillStyle(0x101719,0.32);
+      g.fillEllipse(0,76,91,25);
+
+
+     
+      // -----------------------------------
+      // 2. Zwei integrierte Delta-Laufwerke
+      // Geschlossene Kettenführung mit Laufrollen
+      // -----------------------------------
+
+      this.visoTracks=[];
+
+      const drawDeltaTrack=(cx)=>{
+
+        const trackView=this.add.container(cx,67);
+        const g=this.add.graphics();
+
+        trackView.add(g);
+        c.add(trackView);
+
+        const track={
+
+          graphics:g,
+          sideFactor:0,
+          sideSign:1
+
+        };
+
+
+        // -----------------------------------
+        // Laufwerksgeometrie
+        // -----------------------------------
+
+        // Frontansicht: schmale Kettenlauffläche
+        const frontPoints=[
+          [-5,-15],
+          [5,-15],
+          [7,-11],
+          [7,11],
+          [5,15],
+          [-5,15],
+          [-7,11],
+          [-7,-11]
+        ];
+
+        // Seitenansicht: dreieckige Delta-Kettenführung
+        const sidePoints=[
+          [-1,-16],
+          [8,-13],
+          [15,5],
+          [12,15],
+          [-12,15],
+          [-15,5],
+          [-8,-13],
+          [1,-16]
+        ];
+
+
+        // -----------------------------------
+        // Gesamte Laufwerksansicht neu zeichnen
+        // -----------------------------------
+
+        track.redraw=(sideFactor,sideSign)=>{
+
+          g.clear();
+
+          const t=sideFactor;
+
+
+          // -----------------------------------
+          // 1. Mechanische Befestigung
+          // -----------------------------------
+
+          // Obere Befestigungsplatte
+          // Reicht in den Unterboden von VISO hinein.
+          g.fillStyle(0x151d22,1);
+          g.fillRoundedRect(-10,-30,20,10,3);
+
+          g.lineStyle(1.5,0x59666a,1);
+          g.strokeRoundedRect(-10,-30,20,10,3);
+
+          // Metallischer Befestigungsblock
+          g.fillStyle(0x303c42,1);
+          g.fillRoundedRect(-6,-23,12,12,2);
+
+          g.lineStyle(1.2,0x899497,0.8);
+          g.lineBetween(-4,-21,4,-21);
+
+          // Befestigungsbolzen
+          g.fillStyle(0xa0abad,1);
+          g.fillCircle(-5,-26,1.3);
+          g.fillCircle(5,-26,1.3);
+
+
+          // -----------------------------------
+          // 2. Kettenkontur perspektivisch formen
+          // -----------------------------------
+
+          const outer=[];
+          const inner=[];
+
+          for(let i=0;i<frontPoints.length;i++){
+
+            let fx=frontPoints[i][0];
+            let fy=frontPoints[i][1];
+
+            let sx=sidePoints[i][0]*sideSign;
+            let sy=sidePoints[i][1];
+
+            const x=Phaser.Math.Linear(fx,sx,t);
+            const y=Phaser.Math.Linear(fy,sy,t);
+
+            outer.push({x,y});
+
+            // Innere Kontur der Kette
+            inner.push({
+              x:x*0.76,
+              y:y*0.78
+            });
+          }
+
+
+          // -----------------------------------
+          // 3. Äußere geschlossene Gummikette
+          // -----------------------------------
+
+          g.fillStyle(0x0b1216,1);
+
+          g.beginPath();
+          g.moveTo(outer[0].x,outer[0].y);
+
+          for(let i=1;i<outer.length;i++){
+            g.lineTo(outer[i].x,outer[i].y);
+          }
+
+          g.closePath();
+          g.fillPath();
+
+          g.lineStyle(2,0x151d21,1);
+          g.strokePath();
+
+
+          // -----------------------------------
+          // 4. Zusammenhängende innere Lauffläche
+          // -----------------------------------
+
+          g.fillStyle(
+            t>0.35 ? 0x273238 : 0x39464c,
+            1
+          );
+
+          g.beginPath();
+          g.moveTo(inner[0].x,inner[0].y);
+
+          for(let i=1;i<inner.length;i++){
+            g.lineTo(inner[i].x,inner[i].y);
+          }
+
+          g.closePath();
+          g.fillPath();
+
+          g.lineStyle(1,0x788589,0.65);
+          g.strokePath();
+
+
+          // -----------------------------------
+          // 5. Kettenprofile
+          // Bleiben über die gesamte Form verbunden
+          // -----------------------------------
+
+          g.lineStyle(1.4,0x151d21,0.95);
+
+          for(let y=-10;y<=10;y+=4){
+
+            // Breite abhängig von der aktuellen Form
+            const width=
+              4.5*(1-t)+
+              (8-Math.abs(y)*0.25)*t;
+
+            g.lineBetween(
+              -width,
+              y,
+              width,
+              y
+            );
+          }
+
+          // Kleine metallische Profilreflexe
+          g.lineStyle(0.8,0x899497,0.5);
+
+          for(let y=-8;y<=8;y+=4){
+
+            const width=
+              3.8*(1-t)+
+              (7-Math.abs(y)*0.2)*t;
+
+            g.lineBetween(
+              -width,
+              y-0.8,
+              width,
+              y-0.8
+            );
+          }
+
+
+          // -----------------------------------
+          // 6. Drei integrierte Laufrollen
+          // Werden nur bei seitlicher Ansicht sichtbar
+          // -----------------------------------
+
+          if(t>0.015){
+
+            const wheelPositions=[
+              {x:0,y:-7},
+              {x:-7,y:7},
+              {x:7,y:7}
+            ];
+
+            for(const wheel of wheelPositions){
+
+              const wx=wheel.x*t*sideSign;
+              const wy=wheel.y;
+
+              const wheelWidth=8*t;
+              const alpha=Math.min(1,t*2);
+
+              // Dunkler Außenring
+              g.fillStyle(0x11191d,alpha);
+              g.fillEllipse(
+                wx,
+                wy,
+                wheelWidth,
+                8
+              );
+
+              // Metallische Laufrolle
+              g.fillStyle(0x687579,alpha);
+              g.fillEllipse(
+                wx,
+                wy,
+                wheelWidth*0.68,
+                5.5
+              );
+
+              // Innere Nabe
+              g.fillStyle(0x273238,alpha);
+              g.fillEllipse(
+                wx,
+                wy,
+                wheelWidth*0.35,
+                3
+              );
+
+              // Metallischer Mittelpunkt
+              g.fillStyle(0xa0abad,alpha);
+              g.fillCircle(wx,wy,0.9);
+            }
+          }
+
+
+          // -----------------------------------
+          // 7. Äußerer Metallrand
+          // -----------------------------------
+
+          g.lineStyle(1.2,0x59666a,0.7);
+          g.beginPath();
+          g.moveTo(outer[0].x,outer[0].y);
+
+          for(let i=1;i<outer.length;i++){
+            g.lineTo(outer[i].x,outer[i].y);
+          }
+
+          g.closePath();
+          g.strokePath();
+
+        };
+
+
+        // Gerade Frontstellung
+        track.redraw(0,1);
+
+        this.visoTracks.push(track);
+      };
+
+
+      // Linkes und rechtes Laufwerk
+      drawDeltaTrack(-17);
+      drawDeltaTrack(17);
+
+
+      // -----------------------------------
+      // 3. Kabelarme – hoch angesetzt
+      // -----------------------------------
+
+      // Kabelgrundfarbe – später durch Fähigkeiten austauschbar
+      const cableColor=0x713b9b;
+
+      // Schultergehäuse oben an den seitlichen Oberkörperkanten
+      g.fillStyle(0x303c42,1);
+      g.fillCircle(-34,-27,10);
+      g.fillCircle(34,-27,10);
+
+      g.fillStyle(0x899497,1);
+      g.fillCircle(-34,-27,6);
+      g.fillCircle(34,-27,6);
+
+      g.fillStyle(0x202a30,1);
+      g.fillCircle(-34,-27,3);
+
+      // Rechter Anschluss
+      g.fillCircle(34,-27,3);
+
+      // Kabelauslässe
+      g.fillStyle(0x151e23,1);
+      g.fillRoundedRect(-44,-32,12,12,4);
+      g.fillRoundedRect(32,-32,12,12,4);
+
+
+      // Linker Kabelarm – dunkle Außenkontur
+      g.lineStyle(9,0x15191d,1);
+      g.lineBetween(-39,-24,-48,-16);
+      g.lineBetween(-48,-16,-53,-2);
+      g.lineBetween(-53,-2,-55,16);
+      g.lineBetween(-55,16,-52,36);
+      g.lineBetween(-52,36,-44,54);
+
+      // Rechter Kabelarm
+      g.lineBetween(39,-24,48,-16);
+      g.lineBetween(48,-16,53,-2);
+      g.lineBetween(53,-2,55,16);
+      g.lineBetween(55,16,52,36);
+      g.lineBetween(52,36,44,54);
+
+
+      // Profibus-Kabelummantelung
+      g.lineStyle(5,cableColor,1);
+
+      g.lineBetween(-39,-24,-48,-16);
+      g.lineBetween(-48,-16,-53,-2);
+      g.lineBetween(-53,-2,-55,16);
+      g.lineBetween(-55,16,-52,36);
+      g.lineBetween(-52,36,-44,54);
+
+      g.lineBetween(39,-24,48,-16);
+      g.lineBetween(48,-16,53,-2);
+      g.lineBetween(53,-2,55,16);
+      g.lineBetween(55,16,52,36);
+      g.lineBetween(52,36,44,54);
+
+
+      // Dezente Lichtreflexe
+      g.lineStyle(1.2,0xa77bca,0.65);
+
+      g.lineBetween(-40,-22,-47,-15);
+      g.lineBetween(-54,17,-51,35);
+
+      g.lineBetween(40,-22,47,-15);
+      g.lineBetween(54,17,51,35);
+
+
+      // Metallische Kabelendstücke
+      g.fillStyle(0x899497,1);
+      g.fillCircle(-44,55,4);
+      g.fillCircle(44,55,4);
+
+      g.fillStyle(0x303c42,1);
+      g.fillCircle(-44,55,2);
+      g.fillCircle(44,55,2);
+      // -----------------------------------
+      // 4. Schaltschrank-Oberkörper
+      // -----------------------------------
+
+      // Hintere Gehäusekontur
+      g.fillStyle(0x303b40,1);
+      g.beginPath();
+      g.moveTo(-25,-40);
+      g.lineTo(25,-40);
+      g.lineTo(35,-32);
+      g.lineTo(32,-6);
+      g.lineTo(29,14);
+      g.lineTo(34,34);
+      g.lineTo(29,41);
+      g.lineTo(-29,41);
+      g.lineTo(-34,34);
+      g.lineTo(-29,14);
+      g.lineTo(-32,-6);
+      g.lineTo(-35,-32);
+      g.closePath();
+      g.fillPath();
+
+      // Helles Hauptgehäuse
+      g.fillStyle(0xf0f2ed,1);
+      g.beginPath();
+      g.moveTo(-24,-38);
+      g.lineTo(24,-38);
+      g.lineTo(32,-30);
+      g.lineTo(29,-6);
+      g.lineTo(26,14);
+      g.lineTo(31,33);
+      g.lineTo(27,38);
+      g.lineTo(-27,38);
+      g.lineTo(-31,33);
+      g.lineTo(-26,14);
+      g.lineTo(-29,-6);
+      g.lineTo(-32,-30);
+      g.closePath();
+      g.fillPath();
+
+      // Seitliche Schatten
+      g.fillStyle(0xd3dad6,1);
+      g.fillRoundedRect(-31,-25,4,55,3);
+      g.fillRoundedRect(27,-25,4,55,3);
+
+      // Gehäusekontur
+      g.lineStyle(2.5,0xaab5b1,1);
+      g.strokeRoundedRect(-33,-39,66,80,10);
+
+      // Obere Schulterkontur
+      g.lineStyle(2,0xffffff,0.9);
+      g.lineBetween(-21,-34,21,-34);
+
+      // Dezente Seitenreflexionen
+      g.lineStyle(1,0xb7c1bc,0.6);
+      g.lineBetween(-25,19,-22,32);
+      g.lineBetween(25,19,22,32);
+      // -----------------------------------
+      // 5. Bedienfeld auf der Brust
+      // -----------------------------------
+
+      // Blauer Taster ganz links
+      g.fillStyle(0x174d75,1);
+      g.fillCircle(-20,-13,4.5);
+
+      g.fillStyle(0x4ca9e8,1);
+      g.fillCircle(-20,-14,2.5);
+
+      g.fillStyle(0x9bdcff,0.8);
+      g.fillCircle(-20.8,-14.8,0.8);
+
+      // Zwei schwarze Taster
+      for(const x of [-7,6]){
+
+        g.fillStyle(0x20282c,1);
+        g.fillCircle(x,-13,4);
+
+        g.fillStyle(0x56646a,1);
+        g.fillCircle(x,-14,2.5);
+      }
+
+      // Not-Aus – weiter nach innen versetzt
+      g.fillStyle(0x252a2d,1);
+      g.fillCircle(24,-13,5.5);
+
+      g.fillStyle(0xc52c25,1);
+      g.fillCircle(24,-13,4.1);
+
+      g.fillStyle(0xf26b55,1);
+      g.fillCircle(23,-14,1.6);
+      // -----------------------------------
+      // 6. Hauptschalter und Rittal-Schloss
+      // -----------------------------------
+
+      // Hauptschalter mittig
+      g.fillStyle(0x20282c,1);
+      g.fillRoundedRect(-7,-3,14,14,3);
+
+      g.fillStyle(0xc12d27,1);
+      g.fillRoundedRect(-5,-1,10,6,2);
+
+      g.fillStyle(0x252b2e,1);
+      g.fillRoundedRect(-5,5,10,4,2);
+
+      // Rittal-Schloss – weiter innerhalb des Gehäuserahmens
+      g.fillStyle(0x8b9697,1);
+      g.fillCircle(-23,4,4);
+
+      g.fillStyle(0x293439,1);
+      g.fillCircle(-23,4,2);
+
+      g.fillStyle(0xb9c2c0,1);
+      g.fillRect(-24,3,2,5);
+
+      // -----------------------------------
+      // 7. MZT-Logo
+      // -----------------------------------
+
+      const mzt=this.add.text(0,25,'MZT',{
+        fontSize:'12px',
+        fontStyle:'bold',
+        color:'#12649c',
+        stroke:'#e7ece9',
+        strokeThickness:1
+      }).setOrigin(0.5);
+
+      c.add(mzt);
+
+
+      // -----------------------------------
+      // 8. Hals und Kopf
+      // -----------------------------------
+      // Kürzeres Halsgelenk
+      g.fillStyle(0x303c42,1);
+      g.fillRoundedRect(-8,-44,16,6,2);
+
+      g.fillStyle(0x879497,1);
+      g.fillRoundedRect(-6,-44,12,4,2);
+      // -----------------------------------
+      // 9. Kopfgehäuse
+      // -----------------------------------
+
+      // Hintere Kopfkontur
+      g.fillStyle(0x303c42,1);
+      g.fillRoundedRect(-39,-101,78,59,12);
+
+      // Helles Kopfgehäuse
+      g.fillStyle(0xf1f3ef,1);
+      g.fillRoundedRect(-36,-104,72,59,11);
+
+      // Seitliche Gehäusekanten
+      g.fillStyle(0xd3dad6,1);
+      g.fillRoundedRect(-36,-98,5,46,3);
+      g.fillRoundedRect(31,-98,5,46,3);
+
+      g.lineStyle(2.5,0xaab5b1,1);
+      g.strokeRoundedRect(-36,-104,72,59,11);
+
+      // -----------------------------------
+      // 10. ROBAMAT-Logo
+      // -----------------------------------
+
+      // Kantiges Kreislaufsymbol
+      // Oberer roter Pfeil – zeigt nach links
+      g.lineStyle(2,0xc72735,1);
+
+      // Eckiger oberer Weg
+      g.lineBetween(-19,-96,-19,-99);
+      g.lineBetween(-19,-99,-28,-99);
+
+      // Linke Pfeilspitze
+      g.lineBetween(-28,-101,-31,-99);
+      g.lineBetween(-31,-99,-28,-97);
+
+      // Unterer blauer Pfeil – zeigt nach rechts
+      g.lineStyle(2,0x155579,1);
+
+      // Eckiger unterer Weg
+      g.lineBetween(-30,-95,-30,-92);
+      g.lineBetween(-30,-92,-21,-92);
+
+      // Rechte Pfeilspitze
+      g.lineBetween(-21,-94,-18,-92);
+      g.lineBetween(-18,-92,-21,-90);
+
+      // ROBAMAT-Schriftzug
+      const robamat=this.add.text(-16,-96,'ROBAMAT',{
+        fontFamily:'Arial, sans-serif',
+        fontSize:'8px',
+        fontStyle:'bold italic',
+        color:'#164e78'
+      }).setOrigin(0,0.5);
+
+      // Roter Akzent auf dem Mittelstrich des M
+      const mStart=-16+robamat.width*(4/7);
+
+      g.lineStyle(1.5,0xc72735,1);
+      g.lineBetween(mStart+1.5,-98,mStart+4,-94);
+
+      c.add(robamat);
+      // -----------------------------------
+      // 11. HMI-Display als menschlicheres Gesicht
+      // -----------------------------------
+
+      // Schwarzer Displayrahmen
+      g.fillStyle(0x11191d,1);
+      g.fillRoundedRect(-28,-87,56,35,5);
+
+      // Dunkelblauer Bildschirm
+      g.fillStyle(0x102c3b,1);
+      g.fillRoundedRect(-24,-83,48,27,3);
+
+      // Dezente technische Anzeigeelemente im Hintergrund
+      g.lineStyle(0.8,0x247da1,0.55);
+      g.strokeRect(-21,-80,42,21);
+
+      g.lineStyle(1,0x48a9c5,0.55);
+      g.lineBetween(-20,-78,-17,-78);
+      g.lineBetween(17,-78,20,-78);
+      g.lineBetween(-20,-59,-16,-59);
+      g.lineBetween(16,-59,20,-59);
+
+      // -----------------------------------
+      // Augen – leicht mandelförmig
+      // -----------------------------------
+
+      // Dunkle Augenformen
+      g.fillStyle(0x071923,1);
+      g.fillEllipse(-10,-73,10,6);
+      g.fillEllipse(10,-73,10,6);
+
+      // Helle Irisflächen
+      g.fillStyle(0x82ddd5,1);
+      g.fillEllipse(-10,-73,8,4.5);
+      g.fillEllipse(10,-73,8,4.5);
+
+      // Pupillen
+      g.fillStyle(0x12313e,1);
+      g.fillCircle(-10,-73,2.1);
+      g.fillCircle(10,-73,2.1);
+
+      // Lichtreflexe
+      g.fillStyle(0xe4ffff,1);
+      g.fillCircle(-10.8,-74,0.9);
+      g.fillCircle(9.2,-74,0.9);
+
+      // Dezente obere Augenlider und Wimpern
+      g.lineStyle(1.3,0x55adbb,1);
+      g.lineBetween(-16,-76,-12,-78);
+      g.lineBetween(-12,-78,-7,-77);
+      g.lineBetween(7,-77,12,-78);
+      g.lineBetween(12,-78,16,-76);
+
+      g.lineStyle(0.9,0x68b8c2,0.9);
+      g.lineBetween(-16,-76,-18,-78);
+      g.lineBetween(16,-76,18,-78);
+
+
+      // -----------------------------------
+      // Nase
+      // -----------------------------------
+
+      g.lineStyle(1,0x6ab5c2,0.9);
+      g.lineBetween(0,-70,0,-66);
+      g.lineBetween(0,-66,2,-65);
+      g.lineBetween(2,-65,3,-66);
+
+
+      // -----------------------------------
+      // Mund – kleines, freundliches Lächeln
+      // -----------------------------------
+
+      g.lineStyle(1.3,0x80d6d0,1);
+      g.lineBetween(-4,-61,-2,-60);
+      g.lineBetween(-2,-60,2,-60);
+      g.lineBetween(2,-60,4,-61);
+
+
+      // -----------------------------------
+      // 12. RGB-Lebensstatusleuchte
+      // -----------------------------------
+
+      // Eigenständige Grafik, damit sich die Farbe aktualisieren lässt
+      this.visoLampGraphics=this.add.graphics();
+      c.add(this.visoLampGraphics);
+
+      this.visoLampState=null;
+
+      // Anfangszustand zeichnen
+      this.updateVisoLamp();
+      // -----------------------------------
+      // 13. Gesamtskalierung
+      // -----------------------------------
+
+      c.setScale(0.6);
+
     }
 
-    drawEnemy(c) {
-      const g=this.add.graphics(); c.add(g);
-      g.fillStyle(0x101719,0.35); g.fillEllipse(0,22,68,24);
-      g.fillStyle(0x303b40,1); g.fillRoundedRect(-25,-33,50,53,10);
-      g.fillStyle(0x9a5146,1); g.fillRoundedRect(-21,-38,42,45,8);
-      g.lineStyle(3,0x512e2a,1); g.strokeRoundedRect(-21,-38,42,45,8);
-      g.fillStyle(0x252b2e,1); g.fillRoundedRect(-15,-29,30,19,4);
-      g.fillStyle(0xffc15c,1); g.fillCircle(-7,-20,4); g.fillCircle(7,-20,4);
-      g.fillStyle(0x343b3e,1); g.fillRoundedRect(-29,-4,12,24,5); g.fillRoundedRect(17,-4,12,24,5);
-      g.fillStyle(0x202a2d,1); g.fillRoundedRect(-19,12,13,13,4); g.fillRoundedRect(6,12,13,13,4);
-      const name=this.add.text(0,-49,'STÖRROBOTER',{fontSize:'9px',fontStyle:'bold',color:'#ffe2c6',stroke:'#172329',strokeThickness:3}).setOrigin(0.5); c.add(name);
+    updateVisoTrackOrientation(screenDx,screenDy,dt){
+
+      if(!this.visoTracks)return;
+
+      const targetSideFactor=Phaser.Math.Clamp(
+        Math.abs(screenDx),
+        0,
+        1
+      );
+
+      const sideSign=
+        screenDx< -0.01 ? -1 :
+        screenDx> 0.01 ? 1 :
+        null;
+
+      for(const track of this.visoTracks){
+
+        track.sideFactor=Phaser.Math.Linear(
+          track.sideFactor,
+          targetSideFactor,
+          Math.min(1,dt*8)
+        );
+
+        if(sideSign!==null){
+          track.sideSign=sideSign;
+        }
+
+        track.redraw(
+          track.sideFactor,
+          track.sideSign
+        );
+      }
+    }
+
+    updateVisoLamp(){
+
+      if(!this.visoLampGraphics) return;
+
+      const hp=this.player?.hp ?? 100;
+      const maxHp=this.player?.maxHp ?? 100;
+      const hpRatio=maxHp>0?Math.max(0,hp/maxHp):1;
+
+      let lampState='green';
+      let lampColor=0x32d66b;
+
+      if(hpRatio<=0.3){
+
+        lampState='red';
+        lampColor=0xef3434;
+
+      }
+      else if(hpRatio<=0.6){
+
+        lampState='yellow';
+        lampColor=0xf0c52d;
+
+      }
+
+      // Nur neu zeichnen, wenn sich die Farbe geändert hat
+      if(this.visoLampState===lampState) return;
+
+      this.visoLampState=lampState;
+
+      const g=this.visoLampGraphics;
+      g.clear();
+
+      // Sockel
+      g.fillStyle(0x202a30,1);
+      g.fillRoundedRect(-6.5,-112,13,6.5,2.5);
+
+      // Leuchtring
+      g.fillStyle(0x151d21,1);
+      g.fillCircle(0,-116,6.5);
+
+      // Lichtschein
+      g.fillStyle(lampColor,0.2);
+      g.fillCircle(0,-116,8.5);
+
+      // RGB-Leuchte
+      g.fillStyle(lampColor,1);
+      g.fillCircle(0,-116,4.3);
+
+      g.lineStyle(1.2,0xe7f4ed,0.9);
+      g.strokeCircle(0,-116,4.8);
+    }
+ 
+    drawEnemy(c, enemy) {
+        
+      // Plunger Charger – schwebender hydraulischer Rammbock
+      if(enemy.type==='plungerCharger'){
+
+        // Bodenschatten bleibt unabhängig von der Rotation
+        const shadow=this.add.graphics();
+
+        shadow.fillStyle(0x101719,0.42);
+        shadow.fillEllipse(0,29,105,23);
+
+        c.add(shadow);
+        enemy.shadowView=shadow;
+
+        // Rotierender Maschinenkörper
+        const body=this.add.container(0,0);
+        c.add(body);
+        enemy.bodyView=body;
+
+        const g=this.add.graphics();
+        body.add(g);
+
+        // -----------------------------------
+        // 1. Hydraulikschläuche am Heck
+        // -----------------------------------
+
+        const drawCable=(start,control,end)=>{
+
+          const points=[];
+
+          for(let i=0;i<=16;i++){
+
+            const t=i/16;
+            const inv=1-t;
+
+            points.push(new Phaser.Geom.Point(
+              inv*inv*start.x+
+              2*inv*t*control.x+
+              t*t*end.x,
+
+              inv*inv*start.y+
+              2*inv*t*control.y+
+              t*t*end.y
+            ));
+
+          }
+
+          // Dicke schwarze Ummantelung
+          g.lineStyle(7,0x101619,1);
+          g.strokePoints(points,false);
+
+          // Dezente Metallreflexion
+          g.lineStyle(2,0x59666a,0.85);
+          g.strokePoints(points,false);
+
+        };
+
+        drawCable(
+          {x:-36,y:-12},
+          {x:-63,y:-39},
+          {x:-91,y:-20}
+        );
+
+        drawCable(
+          {x:-39,y:0},
+          {x:-69,y:19},
+          {x:-101,y:7}
+        );
+
+        drawCable(
+          {x:-30,y:15},
+          {x:-45,y:45},
+          {x:-79,y:39}
+        );
+
+        // Schlauchanschlüsse
+        g.fillStyle(0x202c31,1);
+        g.fillRoundedRect(-45,-17,13,10,3);
+        g.fillRoundedRect(-47,-5,13,10,3);
+        g.fillRoundedRect(-39,12,13,10,3);
+        g.lineStyle(2,0x788589,0.9);
+        g.strokeRoundedRect(-45,-17,13,10,3);
+        g.strokeRoundedRect(-47,-5,13,10,3);
+        g.strokeRoundedRect(-39,12,13,10,3);
+
+        // -----------------------------------
+        // 2. Druckventile + animierte Dampfausstöße
+        // -----------------------------------
+
+        // Ventilkörper – bleiben dauerhaft sichtbar
+        g.fillStyle(0x526168,1);
+        g.fillRoundedRect(-12,-30,10,10,2);
+        g.fillRoundedRect(8,21,10,10,2);
+
+        g.lineStyle(1,0x89969a,0.8);
+        g.strokeRoundedRect(-12,-30,10,10,2);
+        g.strokeRoundedRect(8,21,10,10,2);
+
+        // Erzeugt eine vorbereitete Dampfwolke,
+        // die später während der Ladephase animiert wird.
+        const createSteamPuff=(x,y,dirX,dirY)=>{
+
+          const puff=this.add.container(x,y);
+          const steam=this.add.graphics();
+
+          steam.fillStyle(0xe4eeee,0.78);
+          steam.fillEllipse(0,0,15,10);
+          steam.fillEllipse(-5,-3,10,8);
+          steam.fillEllipse(5,2,11,8);
+
+          steam.fillStyle(0xffffff,0.42);
+          steam.fillEllipse(-2,-2,7,5);
+
+          puff.add(steam);
+          puff.setVisible(false);
+          puff.setAlpha(0);
+
+          body.add(puff);
+
+          return {
+            view:puff,
+            baseX:x,
+            baseY:y,
+            dirX:dirX,
+            dirY:dirY
+          };
+
+        };
+
+        // Oberes und unteres Dampfventil
+        enemy.steamViews=[
+          createSteamPuff(-7,-25,-0.65,-1),
+          createSteamPuff(13,26,0.65,1)
+        ];
+
+        // -----------------------------------
+        // 3. Zylindrischer Stahlkörper
+        // -----------------------------------
+
+        // Hintere massive Abschlussplatte
+        g.fillStyle(0x172125,1);
+        g.fillCircle(-34,0,27);
+        g.lineStyle(3,0x11191d,1);
+        g.strokeCircle(-34,0,27);
+        g.fillStyle(0x56636a,1);
+        g.fillCircle(-34,0,21);
+        g.fillStyle(0x29353b,1);
+        g.fillCircle(-34,0,16);
+
+        // Hauptgehäuse
+        g.fillStyle(0x202b30,1);
+        g.fillRoundedRect(-39,-23,76,46,12);
+        g.lineStyle(3,0x10181c,1);
+        g.strokeRoundedRect(-39,-23,76,46,12);
+
+        // Oberer Gehäusebereich
+        g.fillStyle(0x59666b,1);
+        g.fillRoundedRect(-25,-24,49,12,4);
+        g.lineStyle(2,0x879397,0.8);
+        g.strokeRoundedRect(-25,-24,49,12,4);
+
+        // Seitliche Gehäusepanzerung
+        g.fillStyle(0x35434a,1);
+        g.fillRoundedRect(-25,-14,48,29,5);
+        g.lineStyle(2,0x141d21,1);
+        g.strokeRoundedRect(-25,-14,48,29,5);
+
+        // Verstärkungsringe des Zylinders
+        g.lineStyle(4,0x151f23,1);
+        g.lineBetween(-17,-20,-17,20);
+        g.lineBetween(15,-20,15,20);
+        g.lineStyle(2,0x77858a,0.8);
+        g.lineBetween(-14,-18,-14,18);
+        g.lineBetween(18,-18,18,18);
+
+        // Kleine Befestigungsbolzen
+        g.fillStyle(0xadb8b9,1);
+        g.fillCircle(-27,-9,2.5);
+        g.fillCircle(-27,9,2.5);
+        g.fillCircle(5,-9,2.5);
+        g.fillCircle(5,9,2.5);
+
+        // Kleine Warnmarkierungen am Gehäuse
+        g.fillStyle(0xd49a38,1);
+        g.fillRect(-7,-17,5,4);
+        g.fillRect(1,-17,5,4);
+
+        // -----------------------------------
+        // 4. Hydraulischer Kolben
+        // -----------------------------------
+
+        // Dunkler Anschlussring bleibt fest am Gehäuse
+        g.fillStyle(0x10191d,1);
+        g.fillRoundedRect(29,-15,14,30,3);
+        g.lineStyle(2,0x8d999a,1);
+        g.strokeRoundedRect(29,-15,14,30,3);
+
+        // Eigener Container für Kolbenstange und Rammbock
+        // Dadurch kann der Kolben unabhängig vom Gehäuse fahren.
+        enemy.pistonView=this.add.container(0,0);
+        body.add(enemy.pistonView);
+
+        const p=this.add.graphics();
+        enemy.pistonView.add(p);
+
+        // Glühende Kolbenstange
+        p.fillStyle(0x702d20,0.8);
+        p.fillRoundedRect(11,-10,69,20,3);
+        p.fillStyle(0xd34b29,1);
+        p.fillRoundedRect(12,-7,69,14,2);
+        p.fillStyle(0xff8a36,1);
+        p.fillRoundedRect(13,-4,67,8,2);
+        p.fillStyle(0xffc46a,1);
+        p.fillRoundedRect(15,-2,63,3,1);
+
+        // -----------------------------------
+        // 5. Massiver quadratischer Rammbock
+        // -----------------------------------
+
+        // Dunkle Außenkontur
+        p.fillStyle(0x11191d,1);
+        p.fillRoundedRect(62,-21,34,42,3);
+        p.lineStyle(3,0x080e11,1);
+        p.strokeRoundedRect(62,-21,34,42,3);
+
+        // Metallischer Rammbock
+        p.fillStyle(0x65747a,1);
+        p.fillRoundedRect(65,-18,28,36,2);
+
+        // Vorderseite
+        p.fillStyle(0x35434a,1);
+        p.fillRect(84,-16,10,32);
+
+        // Metallkante
+        p.lineStyle(2,0xaab5b7,0.9);
+        p.lineBetween(66,-17,82,-17);
+        p.lineBetween(66,17,82,17);
+
+        // Einzelner roter Sensor im Rammbock
+        p.fillStyle(0x171719,1);
+        p.fillCircle(88,0,9);
+        p.lineStyle(2,0x8e3932,1);
+        p.strokeCircle(88,0,9);
+
+        // Rotes Sensorsignal
+        p.fillStyle(0xb51f27,1);
+        p.fillCircle(88,0,6);
+        p.fillStyle(0xff5541,1);
+        p.fillCircle(88,0,3);
+
+        // Kleine Sensorreflexion
+        p.fillStyle(0xffc0a3,0.9);
+        p.fillCircle(86,-2,1.5);
+
+        // -----------------------------------
+        // 5b. Vordere Gehäuseabdeckung
+        // Liegt über dem Kolben und verdeckt
+        // ihn beim Zurückfahren im Zylinder.
+        // -----------------------------------
+
+        const cover=this.add.graphics();
+        body.add(cover);
+
+        // Äußeres Maschinengehäuse
+        cover.fillStyle(0x202b30,1);
+        cover.fillRoundedRect(-39,-23,76,46,12);
+        cover.lineStyle(3,0x10181c,1);
+        cover.strokeRoundedRect(-39,-23,76,46,12);
+
+        // Oberer Gehäusebereich
+        cover.fillStyle(0x59666b,1);
+        cover.fillRoundedRect(-25,-24,49,12,4);
+        cover.lineStyle(2,0x879397,0.8);
+        cover.strokeRoundedRect(-25,-24,49,12,4);
+
+        // Seitliche Gehäusepanzerung
+        cover.fillStyle(0x35434a,1);
+        cover.fillRoundedRect(-25,-14,48,29,5);
+        cover.lineStyle(2,0x141d21,1);
+        cover.strokeRoundedRect(-25,-14,48,29,5);
+
+        // Verstärkungsringe
+        cover.lineStyle(4,0x151f23,1);
+        cover.lineBetween(-17,-20,-17,20);
+        cover.lineBetween(15,-20,15,20);
+
+        cover.lineStyle(2,0x77858a,0.8);
+        cover.lineBetween(-14,-18,-14,18);
+        cover.lineBetween(18,-18,18,18);
+
+        // Befestigungsbolzen
+        cover.fillStyle(0xadb8b9,1);
+        cover.fillCircle(-27,-9,2.5);
+        cover.fillCircle(-27,9,2.5);
+        cover.fillCircle(5,-9,2.5);
+        cover.fillCircle(5,9,2.5);
+
+        // Warnmarkierungen
+        cover.fillStyle(0xd49a38,1);
+        cover.fillRect(-7,-17,5,4);
+        cover.fillRect(1,-17,5,4);
+
+        // Öffnung des Kolbenanschlusses
+        cover.lineStyle(2,0x8d999a,1);
+        cover.strokeRoundedRect(29,-15,14,30,3);
+
+        return;
+      }
+
+      // -----------------------------------
+      // CRUCIBLE CASTER – Mobile Melting Machine
+      // -----------------------------------
+
+      if(enemy.type==='crucibleCaster'){
+
+        // Bodenschatten
+        const shadow=this.add.graphics();
+        shadow.fillStyle(0x101719,0.45);
+        shadow.fillEllipse(0,27,97,24);
+        c.add(shadow);
+        enemy.shadowView=shadow;
+
+        const body=this.add.container(0,0);
+        c.add(body);
+        enemy.bodyView=body;
+
+        const g=this.add.graphics();
+        body.add(g);
+
+        // -----------------------------------
+        // 1. Kettenlaufwerke
+        // -----------------------------------
+
+        // Hintere Kettenkonturen
+        g.fillStyle(0x101619,1);
+        g.fillRoundedRect(-39,-25,78,24,10);
+        g.fillRoundedRect(-39,11,78,24,10);
+
+        // Kettenkörper
+        g.fillStyle(0x303a3e,1);
+        g.fillRoundedRect(-36,-23,72,20,8);
+        g.fillRoundedRect(-36,13,72,20,8);
+
+        g.lineStyle(2,0x697478,0.8);
+        g.strokeRoundedRect(-36,-23,72,20,8);
+        g.strokeRoundedRect(-36,13,72,20,8);
+
+        // Laufrollen
+        for(let i=0;i<5;i++){
+
+          const x=-27+i*14;
+
+          g.fillStyle(0x141c20,1);
+          g.fillCircle(x,-13,7);
+          g.fillCircle(x,23,7);
+
+          g.fillStyle(0x657176,1);
+          g.fillCircle(x,-13,4.5);
+          g.fillCircle(x,23,4.5);
+
+          g.fillStyle(0x252f34,1);
+          g.fillCircle(x,-13,2);
+          g.fillCircle(x,23,2);
+        }
+
+        // Kettenglieder
+        g.lineStyle(2,0x151d21,1);
+
+        for(let i=0;i<8;i++){
+
+          const x=-32+i*9;
+
+          g.lineBetween(x,-23,x+3,-19);
+          g.lineBetween(x,13,x+3,17);
+        }
+
+
+        // -----------------------------------
+        // 2. Maschinenchassis
+        // -----------------------------------
+
+        // Dunkle Grundform
+        g.fillStyle(0x11191d,1);
+        g.fillRoundedRect(-35,-17,70,39,8);
+        g.lineStyle(3,0x090f12,1);
+        g.strokeRoundedRect(-35,-17,70,39,8);
+
+        // Hauptpanzerung
+        g.fillStyle(0x303c42,1);
+        g.fillRoundedRect(-31,-19,63,35,7);
+
+        // Obere Panzerplatte
+        g.fillStyle(0x59666a,1);
+        g.fillRoundedRect(-24,-23,49,12,4);
+
+        g.lineStyle(2,0x879194,0.75);
+        g.strokeRoundedRect(-24,-23,49,12,4);
+
+        // Seitliche dunkle Panzerplatten
+        g.fillStyle(0x202b30,1);
+        g.fillRoundedRect(-28,-7,56,21,4);
+
+        g.lineStyle(2,0x10181c,1);
+        g.strokeRoundedRect(-28,-7,56,21,4);
+
+        // Verstärkungsplatten
+        g.fillStyle(0x48565c,1);
+        g.fillRoundedRect(-22,-14,16,7,2);
+        g.fillRoundedRect(5,-14,16,7,2);
+
+        // Metallische Kanten
+        g.lineStyle(2,0x788589,0.7);
+        g.lineBetween(-24,-19,22,-19);
+        g.lineBetween(-25,13,22,13);
+
+        // Befestigungsbolzen
+        g.fillStyle(0xa0abad,1);
+        g.fillCircle(-22,-9,2);
+        g.fillCircle(23,-9,2);
+        g.fillCircle(-22,9,2);
+        g.fillCircle(23,9,2);
+
+
+        // -----------------------------------
+        // 3. Seitliche Schmelzpfanne
+        // -----------------------------------
+
+        const crucible=this.add.container(-20,-35);
+        crucible.setScale(1.22);
+        body.add(crucible);
+        enemy.crucibleView=crucible;
+
+        const pot=this.add.graphics();
+        crucible.add(pot);
+
+        // Aufhängung
+        pot.fillStyle(0x11191d,1);
+        pot.fillRoundedRect(-7,-8,14,18,3);
+
+        pot.fillStyle(0x59666a,1);
+        pot.fillRoundedRect(-5,-9,10,15,2);
+
+        // Äußere Schmelzpfanne
+        pot.fillStyle(0x151c20,1);
+        pot.fillEllipse(0,3,48,32);
+
+        pot.fillStyle(0x424e53,1);
+        pot.fillEllipse(0,0,44,29);
+
+        pot.lineStyle(3,0x172024,1);
+        pot.strokeEllipse(0,0,44,29);
+
+        // Innenraum der Pfanne
+        pot.fillStyle(0x211c18,1);
+        pot.fillEllipse(0,-2,36,22);
+
+        // Flüssiges Aluminium
+        pot.fillStyle(0xc64a1d,1);
+        pot.fillEllipse(0,-4,31,17);
+
+        // Helle, flüssige Oberfläche
+        pot.fillStyle(0xff7629,1);
+        pot.fillEllipse(-2,-6,23,10);
+
+        pot.fillStyle(0xffbd55,0.95);
+        pot.fillEllipse(-5,-8,12,5);
+
+        // Kleine Wellen in der Schmelze
+        pot.lineStyle(1.5,0xffd17a,0.85);
+        pot.lineBetween(-12,-5,-5,-3);
+        pot.lineBetween(1,-8,9,-6);
+
+        // Pfannenrand
+        pot.lineStyle(2,0x849093,0.85);
+        pot.strokeEllipse(0,0,44,29);
+
+        // Seitliche Halterung
+        pot.fillStyle(0x202a2f,1);
+        pot.fillRoundedRect(18,-7,9,15,2);
+
+        pot.lineStyle(2,0x7d898c,0.8);
+        pot.strokeRoundedRect(18,-7,9,15,2);
+
+
+        // -----------------------------------
+        // 4. Frontbrenner
+        // -----------------------------------
+
+        // Befestigung am Chassis
+        g.fillStyle(0x11191d,1);
+        g.fillRoundedRect(18,-9,17,19,4);
+
+        g.fillStyle(0x526066,1);
+        g.fillRoundedRect(21,-7,13,15,3);
+
+        // Hinterer Brenneranschluss
+        g.fillStyle(0x172125,1);
+        g.fillRoundedRect(29,-8,16,17,4);
+
+        // Massiver Brennerkörper
+        g.fillStyle(0x11191d,1);
+        g.fillRoundedRect(36,-12,35,25,5);
+
+        g.lineStyle(3,0x080e11,1);
+        g.strokeRoundedRect(36,-12,35,25,5);
+
+        // Oberseite des Brenners
+        g.fillStyle(0x46545a,1);
+        g.fillRoundedRect(39,-10,29,8,3);
+
+        g.lineStyle(1.5,0x849094,0.8);
+        g.lineBetween(43,-8,65,-8);
+
+        // Untere Brennerpanzerung
+        g.fillStyle(0x27343a,1);
+        g.fillRoundedRect(40,2,27,8,2);
+
+        // Brennermündung
+        g.fillStyle(0x090f12,1);
+        g.fillRoundedRect(65,-14,14,29,3);
+
+        g.fillStyle(0x687579,1);
+        g.fillRoundedRect(68,-11,11,23,2);
+
+        // Dunkle Öffnung
+        g.fillStyle(0x15100e,1);
+        g.fillEllipse(78,0,9,19);
+
+        // Glühendes Aluminium im Inneren
+        g.fillStyle(0xc94a1d,1);
+        g.fillEllipse(78,0,5,13);
+
+        g.fillStyle(0xff8a32,1);
+        g.fillEllipse(79,-1,3,8);
+
+        // Metallische Brennerringe
+        g.lineStyle(2,0x9ba5a6,0.85);
+        g.lineBetween(70,-10,70,10);
+        g.lineBetween(74,-11,74,11);
+
+
+        // -----------------------------------
+        // 5. Kleine Maschinendetails
+        // -----------------------------------
+
+        // Dunkle Lüftungsöffnungen ohne Leuchteffekt
+        g.fillStyle(0x11191d,1);
+        g.fillRect(-18,1,13,3);
+        g.fillRect(-18,6,13,3);
+
+        // Metallische Wartungsplatte
+        g.fillStyle(0x59666a,1);
+        g.fillRoundedRect(-8,7,17,6,2);
+
+        g.lineStyle(1,0x899497,0.8);
+        g.strokeRoundedRect(-8,7,17,6,2);
+
+        // Kleine Schrauben
+        g.fillStyle(0xb1babb,1);
+        g.fillCircle(-5,10,1.3);
+        g.fillCircle(5,10,1.3);
+
+        return;
+      }
+
+
+      const g=this.add.graphics();
+      c.add(g);
+
+      // -----------------------------------
+      // SLAG LURKER – Liquid Metal Slime
+      // -----------------------------------
+
+      // Bodenschatten
+      g.fillStyle(0x101719,0.42);
+      g.fillEllipse(0,18,72,22);
+
+      // Grundform – dunkle metallische Kontur
+      g.fillStyle(0x151d21,1);
+      g.fillEllipse(0,-3,68,48);
+      g.fillCircle(-24,-5,10);
+      g.fillCircle(22,-6,11);
+      g.fillEllipse(-5,-20,29,13);
+
+      // Metallischer Hauptkörper
+      g.fillStyle(0x686057,1);
+      g.fillEllipse(0,-4,60,41);
+      g.fillCircle(-23,-5,8);
+      g.fillCircle(21,-6,9);
+      g.fillEllipse(-5,-19,25,11);
+
+      // Dunklere Metallbereiche
+      g.fillStyle(0x494039,1);
+      g.fillEllipse(-16,1,25,22);
+      g.fillEllipse(15,-1,22,24);
+      g.fillEllipse(-2,-17,24,10);
+
+      // Helle metallische Oberfläche
+      g.fillStyle(0xb0a18a,0.85);
+      g.fillEllipse(-8,-15,25,9);
+      g.fillEllipse(-22,-7,9,12);
+
+      // Metallische Reflexionsstreifen
+      g.lineStyle(2,0xc0cacc,0.55);
+      g.lineBetween(-23,-13,-17,-17);
+      g.lineBetween(-12,-19,-5,-20);
+      g.lineBetween(13,-15,19,-11);
+
+      // Kleine dunkle Einschlüsse
+      g.fillStyle(0x202a2e,0.9);
+      g.fillCircle(19,5,3);
+      g.fillCircle(-24,4,2);
+      g.fillCircle(4,-17,2);
+
+      // -----------------------------------
+      // Orange glühende Metallrisse
+      // -----------------------------------
+
+      // Dezentes Glühen unter den Rissen
+      g.lineStyle(6,0xe66a28,0.2);
+      g.lineBetween(-22,-10,-15,-4);
+      g.lineBetween(-15,-4,-18,3);
+      g.lineBetween(-18,3,-11,9);
+
+      g.lineBetween(13,-15,7,-9);
+      g.lineBetween(7,-9,12,-3);
+      g.lineBetween(12,-3,9,4);
+
+      g.lineBetween(-3,-20,2,-14);
+      g.lineBetween(2,-14,-1,-8);
+
+      // Leuchtende Risslinien
+      g.lineStyle(2,0xf27a32,0.95);
+      g.lineBetween(-22,-10,-15,-4);
+      g.lineBetween(-15,-4,-18,3);
+      g.lineBetween(-18,3,-11,9);
+
+      g.lineBetween(13,-15,7,-9);
+      g.lineBetween(7,-9,12,-3);
+      g.lineBetween(12,-3,9,4);
+
+      g.lineBetween(-3,-20,2,-14);
+      g.lineBetween(2,-14,-1,-8);
+
+      // Helle Kerne der Risse
+      g.lineStyle(1,0xffbd64,0.9);
+      g.lineBetween(-21,-9,-16,-4);
+      g.lineBetween(-17,2,-12,8);
+      g.lineBetween(12,-14,8,-9);
+      g.lineBetween(8,-8,12,-3);
+
+      // -----------------------------------
+      // Grimmiges Gesicht
+      // -----------------------------------
+
+      // Dunkle Augenhöhlen
+      g.fillStyle(0x252326,1);
+      g.fillEllipse(-11,-5,13,10);
+      g.fillEllipse(11,-5,13,10);
+
+      // Orange leuchtende Augen
+      g.fillStyle(0xc64a20,1);
+      g.fillEllipse(-11,-5,9,7);
+      g.fillEllipse(11,-5,9,7);
+
+      // Heller Augenkern
+      g.fillStyle(0xff9a38,1);
+      g.fillEllipse(-11,-5,6,5);
+      g.fillEllipse(11,-5,6,5);
+
+      // Kleine Lichtreflexe
+      g.fillStyle(0xffe0a0,1);
+      g.fillCircle(-12,-6,1.5);
+      g.fillCircle(10,-6,1.5);
+
+      // Grimmige Augenbrauen
+      g.lineStyle(2.5,0x252b2e,1);
+      g.lineBetween(-17,-12,-7,-9);
+      g.lineBetween(17,-12,7,-9);
+
+      // -----------------------------------
+      // Tiefer, grimmiger Schlund
+      // -----------------------------------
+
+      // Dunkle äußere Mundöffnung
+      g.fillStyle(0x101719,1);
+      g.fillEllipse(0,9,17,13);
+
+      // Tiefe im Inneren – fast schwarzes Metall
+      g.fillStyle(0x080d0f,1);
+      g.fillEllipse(0,8,12,9);
+
+      // Glühendes Inneres
+      g.fillStyle(0xa83c1b,0.9);
+      g.fillEllipse(0,11,8,5);
+
+      // Heller glühender Kern tief im Schlund
+      g.fillStyle(0xff8a32,0.85);
+      g.fillEllipse(0,12,4,2);
+
+      // Unregelmäßige obere Mundkante
+      g.lineStyle(2,0x293337,1);
+      g.lineBetween(-8,4,-4,6);
+      g.lineBetween(-4,6,0,4);
+      g.lineBetween(0,4,4,6);
+      g.lineBetween(4,6,8,4);
+
+      // Untere metallische Mundkante
+      g.lineStyle(2,0x899397,0.8);
+      g.lineBetween(-6,14,-2,16);
+      g.lineBetween(-2,16,3,16);
+      g.lineBetween(3,16,7,14);
+      // Äußere Körperkontur
+      g.lineStyle(2.5,0x151d21,1);
+      g.strokeEllipse(0,-3,68,48);
     }
 
     pointerToUi(x, y) { return {x:x,y:y}; }
@@ -296,8 +3260,7 @@
       this.playerHpBack=this.add.rectangle(0,0,184,15,0x172329,0.95).setOrigin(0,0);
       this.playerHpFill=this.add.rectangle(0,0,180,11,0x55c98b,1).setOrigin(0,0);
       this.playerHpText=this.add.text(0,0,'VISO  100 / 100',{fontSize:'13px',fontStyle:'bold',color:'#ffffff',stroke:'#172329',strokeThickness:3});
-      this.enemyStatusText=this.add.text(0,0,'STÖRROBOTER  100 / 100',{fontSize:'12px',fontStyle:'bold',color:'#ffd9c5',stroke:'#172329',strokeThickness:3});
-      this.hud.add([this.playerHpBack,this.playerHpFill,this.playerHpText,this.enemyStatusText]);
+      this.hud.add([this.playerHpBack,this.playerHpFill,this.playerHpText]);
       // Die UI-Kamera blendet alle Spielwelt-Objekte aus, zeichnet aber
       // sowohl die Touch-Steuerung als auch das HUD.
       this.uiCamera.ignore(this.children.list.filter(obj=>obj!==this.touchUI&&obj!==this.hud));
@@ -309,7 +3272,7 @@
 
     placeCombatHud(){
       if(!this.hud)return;
-      this.playerHpBack.setPosition(14,34);this.playerHpFill.setPosition(16,36);this.playerHpText.setPosition(14,12);this.enemyStatusText.setPosition(14,57);
+      this.playerHpBack.setPosition(14,34);this.playerHpFill.setPosition(16,36);this.playerHpText.setPosition(14,12);
     }
 
     updatePlayerHud(){
@@ -317,16 +3280,7 @@
       const ratio=Phaser.Math.Clamp(this.player.hp/this.player.maxHp,0,1);
       this.playerHpFill.width=180*ratio;
       this.playerHpFill.fillColor=ratio>0.5?0x55c98b:(ratio>0.25?0xe7b84d:0xe05b4f);
-      this.playerHpText.setText(`VISO  ${Math.ceil(this.player.hp)} / ${this.player.maxHp}`);
-      if(this.enemyStatusText){
-        const alive=this.enemies.filter(enemy=>enemy.alive);
-        if(this.enemies.length===1){
-          const enemy=this.enemies[0];
-          this.enemyStatusText.setText(enemy.alive?`STÖRROBOTER  ${Math.ceil(enemy.hp)} / ${enemy.maxHp}`:'STÖRROBOTER  BESIEGT');
-        } else {
-          this.enemyStatusText.setText(alive.length?`STÖRROBOTER  ${alive.length} AKTIV`:'STÖRROBOTER  BESIEGT');
-        }
-      }
+      this.playerHpText.setText(`VISO  ${Math.ceil(this.player.hp)} / ${this.player.maxHp}`);    
     }
 
     updateEnemyView(enemy){
@@ -336,15 +3290,71 @@
     updateEnemyHealthBar(){
       this.enemyHpGraphic.clear();
       let maxDepth=0;
+
       for(const enemy of this.enemies){
-        if(!enemy.alive)continue;
+
+        // Anzeige bei besiegten Gegnern ausblenden
+        if(!enemy.alive){
+          if(enemy.nameText) enemy.nameText.setVisible(false);
+          continue;
+        }
+
         const p=this.iso(enemy.x,enemy.y);
-        const width=62,ratio=Phaser.Math.Clamp(enemy.hp/enemy.maxHp,0,1);
-        this.enemyHpGraphic.fillStyle(0x172329,0.95);this.enemyHpGraphic.fillRoundedRect(p.x-width/2,p.y-65,width,8,3);
-        this.enemyHpGraphic.fillStyle(0xe45f50,1);this.enemyHpGraphic.fillRoundedRect(p.x-width/2+1,p.y-64,Math.max(0,width*ratio-2),6,2);
+        const width=62;
+        const ratio=Phaser.Math.Clamp(enemy.hp/enemy.maxHp,0,1);
+
+        // HP-Leiste – unveränderte Position
+        this.enemyHpGraphic.fillStyle(0x172329,0.95);
+        this.enemyHpGraphic.fillRoundedRect(
+          p.x-width/2,p.y-65,width,8,3
+        );
+
+        this.enemyHpGraphic.fillStyle(0xe45f50,1);
+        this.enemyHpGraphic.fillRoundedRect(
+          p.x-width/2+1,p.y-64,
+          Math.max(0,width*ratio-2),6,2
+        );
+
+        // Gegnernamen bestimmen
+        const name=
+          enemy.type==='slagLurker'
+            ? 'SLAG LURKER'
+            : enemy.type==='plungerCharger'
+              ? 'PLUNGER CHARGER'
+              : 'ENEMY';
+
+        // Namensanzeige einmalig erstellen
+        if(!enemy.nameText){
+          enemy.nameText=this.add.text(
+            p.x,p.y-53,name,
+            {
+              fontSize:'10px',
+              fontStyle:'bold',
+              color:'#ffd9c5',
+              stroke:'#172329',
+              strokeThickness:3
+            }
+          ).setOrigin(0.5,0);
+          this.uiCamera.ignore(enemy.nameText);
+        }
+
+        // Position und Anzeige aktualisieren
+        enemy.nameText
+          .setText(name)
+          .setPosition(p.x,p.y-53)
+          .setVisible(true);
+
         maxDepth=Math.max(maxDepth,p.y+10000);
       }
+
       this.enemyHpGraphic.setDepth(maxDepth||10000);
+
+      // Namen über der HP-Leiste darstellen
+      for(const enemy of this.enemies){
+        if(enemy.nameText && enemy.alive){
+          enemy.nameText.setDepth((maxDepth||10000)+1);
+        }
+      }
     }
 
     showFloatingText(x,y,message,color='#fff0c8'){
@@ -829,22 +3839,903 @@
       this.updatePlayerHud();
     }
 
-    updateEnemy(dt){
-      for(const enemy of this.enemies){
-        if(!enemy.alive||this.playerDead)continue;
-        const dx=this.player.x-enemy.x,dy=this.player.y-enemy.y,dist=Math.hypot(dx,dy);
-        if(dist>enemy.attackRange){
-          const step=enemy.speed*dt,move=Math.min(step,Math.max(0,dist-enemy.attackRange+4));
-          const nx=enemy.x+dx/dist*move,ny=enemy.y+dy/dist*move;
+    createSlagTrail(x,y){
+      const p=this.iso(x,y);
+      const graphics=this.add.graphics();
+
+      // Dunkler Rand der Schlackespur
+      graphics.fillStyle(0x271c1a,0.94);
+      graphics.fillEllipse(p.x,p.y,72,30);
+
+      // Rostbraune Schlacke
+      graphics.fillStyle(0x743c29,0.92);
+      graphics.fillEllipse(p.x-3,p.y-2,50,20);
+
+      // Noch heiße Metallreste
+      graphics.fillStyle(0xc46b35,0.82);
+      graphics.fillEllipse(p.x+7,p.y-3,24,8);
+      graphics.fillStyle(0xf0a34d,0.9);
+      graphics.fillEllipse(p.x-10,p.y-4,9,4);
+      graphics.lineStyle(2,0x38231d,1);
+      graphics.strokeEllipse(p.x,p.y,72,30);
+
+      // Unterhalb der Spielfiguren zeichnen
+      graphics.setDepth(p.y+9500);
+      this.uiCamera.ignore(graphics);
+      this.hazards.push({
+        x:x,
+        y:y,
+        radius:44,
+        life:3.2,
+        maxLife:3.2,
+        graphics:graphics
+      });
+    }
+    updateHazards(dt){
+      let standingInHotSlag=false;
+      for(let i=this.hazards.length-1;i>=0;i--){
+        const hazard=this.hazards[i];
+        hazard.life-=dt;
+        // Abgelaufene Spur entfernen
+        if(hazard.life<=0){
+          hazard.graphics.destroy();
+          this.hazards.splice(i,1);
+          continue;
+        }
+        // Spur wird kurz vor Ablauf transparent
+        hazard.graphics.setAlpha(
+          Math.min(1,hazard.life/0.65)
+        );
+        // Prüfen, ob VISO auf einer heißen Spur steht
+        const distance=Phaser.Math.Distance.Between(
+          this.player.x,
+          this.player.y,
+          hazard.x,
+          hazard.y
+        );
+        if(distance<=hazard.radius){
+          standingInHotSlag=true;
+        }
+      }
+      this.heatDamageCooldown=Math.max(
+        0,
+        this.heatDamageCooldown-dt
+      );
+      // Schaden durch heiße Schlacke
+      if(
+        standingInHotSlag &&
+        this.heatDamageCooldown<=0 &&
+        !this.playerDead)
+      {
+        const previousHp=this.player.hp;
+        this.damagePlayer(5);
+        if(this.player.hp<previousHp){
+          this.showFloatingText(
+            this.player.x,
+            this.player.y,
+            'HEISSER BODEN!',
+            '#ffad63'
+          );
+        }
+        this.heatDamageCooldown=0.85;
+      }
+    }
+
+    updatePlungerCharger(enemy,dt){
+
+          // Angriff abbrechen und Erholungsphase starten
+          const recover=()=>{
+            enemy.chargeState='recovery';
+            enemy.stateTimer=enemy.chargeRecovery;
+            enemy.chargeCooldown=enemy.chargeRest;
+          };
+
+          switch(enemy.chargeState){
+
+            // -----------------------------------
+            // 1. VISO verfolgen
+            // -----------------------------------
+            case 'approach':{
+
+              enemy.chargeCooldown=Math.max(
+                0,
+                enemy.chargeCooldown-dt
+              );
+
+              const dx=this.player.x-enemy.x;
+              const dy=this.player.y-enemy.y;
+              const distance=Math.hypot(dx,dy);
+
+              if(distance>enemy.chargeStartRange){
+
+                const move=Math.min(
+                  enemy.speed*dt,
+                  distance-enemy.chargeStartRange
+                );
+
+                if(move>0.01){
+                  const nx=enemy.x+(dx/distance)*move;
+                  const ny=enemy.y+(dy/distance)*move;
+                  let blocked=false;
+
+                  for(const o of this.obstacles){
+                    if(
+                      Math.abs(nx-o.x)<o.hw+enemy.radius &&
+                      Math.abs(ny-o.y)<o.hh+enemy.radius
+                    ){
+                      blocked=true;
+                      break;
+                    }
+                  }
+
+                  if(!blocked){
+                    enemy.x=nx;
+                    enemy.y=ny;
+                  }
+                }
+              }
+              else if(enemy.chargeCooldown<=0){
+
+                const length=Math.hypot(dx,dy)||1;
+
+                enemy.chargeDirX=dx/length;
+                enemy.chargeDirY=dy/length;
+                enemy.chargeRemaining=enemy.chargeDistance;
+
+                enemy.stateTimer=enemy.chargeTelegraph;
+                enemy.telegraphDuration=enemy.chargeTelegraph;
+
+                enemy.pistonKickTimer=0;
+
+                enemy.chargeState='telegraph';
+
+                this.showFloatingText(
+                  enemy.x,
+                  enemy.y,
+                  'INCOMING!',
+                  '#ffbd5c'
+                );
+              }
+
+              break;
+            }
+
+
+            // -----------------------------------
+            // 2. Kolben zurückziehen und Druck aufbauen
+            // -----------------------------------
+            case 'telegraph':{
+
+              enemy.stateTimer-=dt;
+
+              if(enemy.stateTimer<=0){
+
+                enemy.chargeState='charge';
+
+                // Explosiver Kolbenstoß beim Angriffsbeginn
+                enemy.pistonKickTimer=0.18;
+
+                this.showFloatingText(
+                  enemy.x,
+                  enemy.y,
+                  'CHARGE!',
+                  '#ffbd5c'
+                );
+              }
+
+              break;
+            }
+
+
+            // -----------------------------------
+            // 3. Geradliniger Ansturm
+            // -----------------------------------
+            case 'charge':{
+
+              const step=Math.min(
+                enemy.chargeSpeed*dt,
+                enemy.chargeRemaining
+              );
+
+              const nx=
+                enemy.x+enemy.chargeDirX*step;
+
+              const ny=
+                enemy.y+enemy.chargeDirY*step;
+
+              let blocked=false;
+
+              for(const o of this.obstacles){
+                if(
+                  Math.abs(nx-o.x)<o.hw+enemy.radius &&
+                  Math.abs(ny-o.y)<o.hh+enemy.radius
+                ){
+                  blocked=true;
+                  break;
+                }
+              }
+
+              if(blocked){
+                recover();
+                break;
+              }
+
+              enemy.x=nx;
+              enemy.y=ny;
+              enemy.chargeRemaining-=step;
+
+              // Prüfen, ob VISO getroffen wurde
+              const dx=enemy.x-this.player.x;
+              const dy=enemy.y-this.player.y;
+
+              const distance=Math.hypot(dx,dy);
+              const hitDistance=enemy.radius+this.player.radius+18;
+
+              if(distance<=hitDistance){
+
+                const length=distance||1;
+
+                enemy.x=
+                  this.player.x+(dx/length)*(hitDistance+2);
+
+                enemy.y=
+                  this.player.y+(dy/length)*(hitDistance+2);
+
+                const previousHp=this.player.hp;
+
+                this.damagePlayer(enemy.chargeDamage);
+
+                if(this.player.hp<previousHp){
+
+                  this.showFloatingText(
+                    enemy.x,
+                    enemy.y,
+                    'RAMMED!',
+                    '#ffad63'
+                  );
+                }
+
+                recover();
+              }
+              else if(enemy.chargeRemaining<=0.01){
+                recover();
+              }
+
+              break;
+            }
+
+
+            // -----------------------------------
+            // 4. Kurze Erholungsphase
+            // -----------------------------------
+            case 'recovery':{
+
+              enemy.stateTimer-=dt;
+
+              if(enemy.stateTimer<=0){
+                enemy.chargeState='approach';
+              }
+
+              break;
+            }
+          }
+
+          // -----------------------------------
+          // 6. Kolbenanimation
+          // -----------------------------------
+
+          let pistonOffset=0;
+
+          if(enemy.chargeState==='telegraph'){
+
+            const duration=Math.max(
+              0.001,
+              enemy.telegraphDuration || enemy.chargeTelegraph || 1
+            );
+
+            const progress=Math.max(
+              0,
+              Math.min(1,1-enemy.stateTimer/duration)
+            );
+
+            // Kolben innerhalb der ersten 30 % zurückziehen
+            const retractProgress=Math.min(
+              1,
+              progress/0.3
+            );
+
+            pistonOffset=-30*retractProgress;
+          }
+
+          else if(enemy.chargeState==='charge'){
+
+            const kickDuration=0.18;
+            const remaining=enemy.pistonKickTimer||0;
+
+            // Kolben schießt nach vorne und fährt
+            // innerhalb kurzer Zeit wieder zurück.
+            pistonOffset=28*Math.max(
+              0,
+              Math.min(1,remaining/kickDuration)
+            );
+
+            enemy.pistonKickTimer=Math.max(
+              0,
+              remaining-dt
+            );
+          }
+
+          if(enemy.pistonView){
+            enemy.pistonView.setX(pistonOffset);
+          }
+
+
+          // -----------------------------------
+          // 7. Zwei kurze Dampfausstöße
+          // -----------------------------------
+
+          if(enemy.steamViews){
+
+            const isTelegraph=enemy.chargeState==='telegraph';
+
+            let progress=0;
+
+            if(isTelegraph){
+
+              const duration=Math.max(
+                0.001,
+                enemy.telegraphDuration || enemy.chargeTelegraph || 1
+              );
+
+              progress=Math.max(
+                0,
+                Math.min(1,1-enemy.stateTimer/duration)
+              );
+            }
+
+            // Zwei zeitlich getrennte Dampfstöße
+            const pulseStarts=[0.12,0.58];
+            const pulseDuration=0.22;
+
+            for(const steam of enemy.steamViews){
+
+              let pulseAge=-1;
+
+              if(isTelegraph){
+
+                for(const start of pulseStarts){
+
+                  const age=progress-start;
+
+                  if(age>=0 && age<=pulseDuration){
+                    pulseAge=age;
+                    break;
+                  }
+                }
+              }
+
+              if(pulseAge>=0){
+
+                const t=pulseAge/pulseDuration;
+
+                steam.view.setVisible(true);
+                steam.view.setAlpha(0.9*(1-t));
+
+                // Dampf breitet sich vom Ventil weg aus
+                const scale=0.6+0.9*t;
+                const spread=4+18*t;
+
+                steam.view.setScale(scale);
+
+                steam.view.setPosition(
+                  steam.baseX+steam.dirX*spread,
+                  steam.baseY+steam.dirY*spread
+                );
+              }
+              else{
+
+                steam.view.setVisible(false);
+                steam.view.setAlpha(0);
+              }
+            }
+          }
+
+
+          // -----------------------------------
+          // 8. Grafikkörper in Bewegungsrichtung ausrichten
+          // -----------------------------------
+
+          let faceX=enemy.chargeDirX;
+          let faceY=enemy.chargeDirY;
+
+          if(enemy.chargeState==='approach'){
+            faceX=this.player.x-enemy.x;
+            faceY=this.player.y-enemy.y;
+          }
+
+          const faceLength=Math.hypot(faceX,faceY);
+
+          if(enemy.bodyView&&faceLength>0.001){
+
+            const here=this.iso(enemy.x,enemy.y);
+
+            const ahead=this.iso(
+              enemy.x+faceX/faceLength,
+              enemy.y+faceY/faceLength
+            );
+
+            let angle=Math.atan2(
+              ahead.y-here.y,
+              ahead.x-here.x
+            );
+
+            let flipX=false;
+
+            if(angle>Math.PI/2){
+              angle-=Math.PI;
+              flipX=true;
+            }
+            else if(angle<-Math.PI/2){
+              angle+=Math.PI;
+              flipX=true;
+            }
+
+            enemy.bodyView.setRotation(angle);
+            enemy.bodyView.setScale(flipX ? -1 : 1,1);
+          }
+      }
+
+      updateCrucibleCaster(enemy,dt){
+
+        const distance=Phaser.Math.Distance.Between(
+          enemy.x,enemy.y,
+          this.player.x,this.player.y
+        );
+
+        const dx=this.player.x-enemy.x;
+        const dy=this.player.y-enemy.y;
+        const length=Math.hypot(dx,dy)||1;
+
+
+        // Abstand zu VISO halten
+        if(distance<enemy.minimumRange){
+
+          const step=Math.min(
+            enemy.speed*dt,
+            enemy.minimumRange-distance
+          );
+
+          const nx=enemy.x-(dx/length)*step;
+          const ny=enemy.y-(dy/length)*step;
+
           let blocked=false;
-          for(const o of this.obstacles){if(Math.abs(nx-o.x)<o.hw+enemy.radius&&Math.abs(ny-o.y)<o.hh+enemy.radius){blocked=true;break;}}
-          if(!blocked){enemy.x=nx;enemy.y=ny;}
-        } else {
+
+          for(const o of this.obstacles){
+            if(
+              Math.abs(nx-o.x)<o.hw+enemy.radius &&
+              Math.abs(ny-o.y)<o.hh+enemy.radius
+            ){
+              blocked=true;
+              break;
+            }
+          }
+
+          if(!blocked){
+            enemy.x=nx;
+            enemy.y=ny;
+          }
+        }
+
+        // Zu großer Abstand: VISO verfolgen
+        else if(distance>enemy.maximumRange){
+
+          const step=Math.min(
+            enemy.speed*dt,
+            distance-enemy.preferredRange
+          );
+
+          const nx=enemy.x+(dx/length)*step;
+          const ny=enemy.y+(dy/length)*step;
+
+          let blocked=false;
+
+          for(const o of this.obstacles){
+            if(
+              Math.abs(nx-o.x)<o.hw+enemy.radius &&
+              Math.abs(ny-o.y)<o.hh+enemy.radius
+            ){
+              blocked=true;
+              break;
+            }
+          }
+
+          if(!blocked){
+            enemy.x=nx;
+            enemy.y=ny;
+          }
+        }
+
+
+        // Aktuelle Schussrichtung bestimmen
+        const targetDx=this.player.x-enemy.x;
+        const targetDy=this.player.y-enemy.y;
+        const targetLength=Math.hypot(targetDx,targetDy)||1;
+
+        enemy.shotDirX=targetDx/targetLength;
+        enemy.shotDirY=targetDy/targetLength;
+
+
+        // Maschine zum Spieler ausrichten
+        // Die Ausrichtung erfolgt in Bildschirmkoordinaten.
+        const enemyScreen=this.iso(enemy.x,enemy.y);
+        const playerScreen=this.iso(this.player.x,this.player.y);
+
+        const screenDx=playerScreen.x-enemyScreen.x;
+        const screenDy=playerScreen.y-enemyScreen.y;
+
+        if(enemy.bodyView){
+
+          const facingLeft=screenDx<0;
+
+          if(facingLeft){
+
+            // Nach links: horizontal spiegeln
+            enemy.bodyView.setScale(-1,1);
+
+            // Drehwinkel so korrigieren, dass die Oberseite oben bleibt
+            enemy.bodyView.setRotation(
+              Math.atan2(-screenDy,-screenDx)
+            );
+          }
+          else{
+
+            // Nach rechts: normale Ausrichtung
+            enemy.bodyView.setScale(1,1);
+
+            enemy.bodyView.setRotation(
+              Math.atan2(screenDy,screenDx)
+            );
+          }
+        }
+
+
+        // Schussreichweite prüfen
+        const currentDistance=Math.hypot(targetDx,targetDy);
+
+        if(currentDistance<=enemy.attackRange){
+
+          if(enemy.shotState==='approach'){
+
+            enemy.shotTimer-=dt;
+
+            if(enemy.shotTimer<=0){
+              enemy.shotState='telegraph';
+              enemy.shotTimer=enemy.shotTelegraph;
+            }
+          }
+
+          else if(enemy.shotState==='telegraph'){
+
+            enemy.shotTimer-=dt;
+
+            if(enemy.shotTimer<=0){
+
+              this.createCrucibleProjectile(enemy);
+
+              enemy.shotState='cooldown';
+              enemy.shotTimer=enemy.shotCooldown;
+            }
+          }
+
+          else if(enemy.shotState==='cooldown'){
+
+            enemy.shotTimer-=dt;
+
+            if(enemy.shotTimer<=0){
+              enemy.shotState='approach';
+            }
+          }
+        }
+        else{
+          enemy.shotState='approach';
+        }
+
+
+        // Crucible bleibt sichtbar
+        if(enemy.bodyView && enemy.crucibleView){
+          enemy.crucibleView.setAlpha(1);
+        }
+      }
+      
+      createCrucibleProjectile(enemy){
+
+        const startX=enemy.x+enemy.shotDirX*75;
+        const startY=enemy.y+enemy.shotDirY*75;
+
+        const projectile={
+          x:startX,
+          y:startY,
+          dirX:enemy.shotDirX,
+          dirY:enemy.shotDirY,
+          speed:enemy.shotSpeed,
+          damage:enemy.shotDamage,
+          radius:13,
+          alive:true,
+          impact:false,
+          impactTimer:0,
+          view:this.add.graphics()
+        };
+
+        this.crucibleProjectiles.push(projectile);
+
+        this.drawCrucibleProjectile(projectile);
+
+        const pos=this.iso(startX,startY);
+        projectile.view.setPosition(pos.x,pos.y);
+        projectile.view.setDepth(pos.y+10000);
+        this.uiCamera.ignore(projectile.view);
+      }
+      
+
+
+      drawCrucibleProjectile(projectile){
+
+        const g=projectile.view;
+        g.clear();
+
+        // Dunkler äußerer Rand
+        g.fillStyle(0x9c3518,1);
+        g.fillEllipse(0,0,29,19);
+
+        // Flüssiges Aluminium
+        g.fillStyle(0xf05a20,1);
+        g.fillEllipse(0,0,24,15);
+
+        // Helle Oberfläche
+        g.fillStyle(0xff9a35,1);
+        g.fillEllipse(-2,-2,15,8);
+
+        // Weißgelber heißer Kern
+        g.fillStyle(0xffd17a,0.9);
+        g.fillEllipse(-4,-3,6,4);
+
+        g.setDepth(10000);
+      }
+
+      updateCrucibleProjectiles(dt){
+
+        for(let i=this.crucibleProjectiles.length-1;i>=0;i--){
+
+          const projectile=this.crucibleProjectiles[i];
+
+          // -----------------------------------
+          // Aufpralleffekt auslaufen lassen
+          // -----------------------------------
+
+          if(projectile.impact){
+
+            projectile.impactTimer-=dt;
+            projectile.view.setAlpha(
+              Math.max(0,projectile.impactTimer/0.22)
+            );
+
+            if(projectile.impactTimer<=0){
+              projectile.view.destroy();
+              this.crucibleProjectiles.splice(i,1);
+            }
+
+            continue;
+          }
+
+          // -----------------------------------
+          // Projektil bewegen
+          // -----------------------------------
+
+          const step=projectile.speed*dt;
+
+          const oldX=projectile.x;
+          const oldY=projectile.y;
+
+          projectile.x+=projectile.dirX*step;
+          projectile.y+=projectile.dirY*step;
+
+          // Isometrische Bildschirmposition
+          const screenPos=this.iso(projectile.x,projectile.y);
+
+          projectile.view.setPosition(screenPos.x,screenPos.y);
+          projectile.view.setDepth(screenPos.y+10000);
+
+          // -----------------------------------
+          // Treffer mit VISO prüfen
+          // -----------------------------------
+
+          const distance=Phaser.Math.Distance.Between(
+            projectile.x,
+            projectile.y,
+            this.player.x,
+            this.player.y
+          );
+
+          if(distance<=this.player.radius+projectile.radius){
+
+            this.damagePlayer(projectile.damage);
+
+            // Kurzer Spritzer beim Treffer
+            projectile.impact=true;
+            projectile.impactTimer=0.22;
+
+            const g=projectile.view;
+            g.clear();
+
+            g.fillStyle(0xa83c1b,0.9);
+            g.fillEllipse(0,0,34,25);
+
+            g.fillStyle(0xf36a25,1);
+            g.fillEllipse(0,0,25,17);
+
+            g.fillStyle(0xffb34f,0.95);
+            g.fillCircle(-8,-5,5);
+            g.fillCircle(8,3,4);
+            g.fillCircle(1,-8,3);
+
+            continue;
+          }
+
+          // -----------------------------------
+          // Projektil außerhalb der Spielwelt
+          // -----------------------------------
+
+          if(
+            projectile.x<0 ||
+            projectile.y<0 ||
+            projectile.x>1800 ||
+            projectile.y>1300
+          ){
+            projectile.view.destroy();
+            this.crucibleProjectiles.splice(i,1);
+          }
+        }
+      }
+
+    updateEnemy(dt){
+
+      const alive=this.enemies.filter(e=>e.alive&&e.type==='slagLurker');
+      for(let i=0;i<this.enemies.length;i++){
+        const enemy=this.enemies[i];
+        if(!enemy.alive||this.playerDead)continue;
+ 
+        // Eigene Bewegungslogik für den Plunger Charger
+        if(enemy.type==='plungerCharger'){
+          this.updatePlungerCharger(enemy,dt);
+          this.updateEnemyView(enemy);
+          continue;
+        }
+        // Eigene Bewegungs- und Angriffslogik für den Crucible Caster
+        if(enemy.type==='crucibleCaster'){
+          this.updateCrucibleCaster(enemy,dt);
+          this.updateEnemyView(enemy);
+          continue;
+        }
+
+        // Dauerhaften Winkel für die Umzingelungsposition festlegen
+        if(enemy.slotAngle===undefined){
+          const slotIndex=alive.indexOf(enemy);
+          enemy.slotAngle=
+            (slotIndex/Math.max(1,alive.length))*Math.PI*2;
+        }
+
+        // Abstand der Umzingelungsposition:
+        // Immer innerhalb der Angriffsreichweite
+        const slotRadius=Math.max(
+          12,
+          Math.min(
+            enemy.attackRange*0.88,
+            Math.max(
+              enemy.radius*2.15,
+              enemy.attackRange*0.72
+            )
+          )
+        );
+        const targetX=
+          this.player.x+Math.cos(enemy.slotAngle)*slotRadius;
+        const targetY=
+          this.player.y+Math.sin(enemy.slotAngle)*slotRadius;
+        let moved=false;
+
+        // Aktuellen Abstand zu VISO bestimmen
+        let playerDistance=Phaser.Math.Distance.Between(
+          enemy.x,
+          enemy.y,
+          this.player.x,
+          this.player.y
+        );
+
+        // Nur verfolgen, solange VISO außerhalb der Reichweite ist
+        if(playerDistance>enemy.attackRange){
+
+          const dx=targetX-enemy.x;
+          const dy=targetY-enemy.y;
+          const dist=Math.hypot(dx,dy);
+          if(dist>5){
+            const step=Math.min(enemy.speed*dt,dist);
+            const nx=enemy.x+(dx/dist)*step;
+            const ny=enemy.y+(dy/dist)*step;
+            let blocked=false;
+
+            // Maschinen und Hindernisse beachten
+            for(const o of this.obstacles){
+              if(
+                Math.abs(nx-o.x)<o.hw+enemy.radius &&
+                Math.abs(ny-o.y)<o.hh+enemy.radius
+              ){
+                blocked=true;
+                break;
+              }
+            }
+            if(!blocked){
+              enemy.x=nx;
+              enemy.y=ny;
+              moved=true;
+            }
+          }
+        }
+
+        // Abstand nach der Bewegung erneut bestimmen
+        playerDistance=Phaser.Math.Distance.Between(
+          enemy.x,
+          enemy.y,
+          this.player.x,
+          this.player.y
+        );
+
+        // Angriff
+        if(playerDistance<=enemy.attackRange){
+
           enemy.attackCooldown-=dt;
-          if(enemy.attackCooldown<=0){enemy.attackCooldown=1.2;this.damagePlayer(10);this.showFloatingText(enemy.x,enemy.y,'SCHLAG!','#ffb18e');}
+          if(enemy.attackCooldown<=0){
+            enemy.attackCooldown=1.35;
+            const previousHp=this.player.hp;
+            this.damagePlayer(8);
+            if(this.player.hp<previousHp){
+              this.showFloatingText(
+                enemy.x,
+                enemy.y,
+                'HEISSER KONTAKT!',
+                '#ffad63'
+              );
+            }
+          }
+        }
+
+        // Spezialverhalten des Slag Lurkers:
+        // Während der Bewegung hinterlässt er heiße Schlacke.
+        if(enemy.type==='slagLurker'){
+
+          enemy.trailCooldown=Math.max(
+            0,
+            enemy.trailCooldown-dt
+          );
+
+          if(moved&&enemy.trailCooldown<=0){
+
+            const directionX=this.player.x-enemy.x;
+            const directionY=this.player.y-enemy.y;
+            const length=Math.hypot(directionX,directionY)||1;
+            this.createSlagTrail(
+              enemy.x-(directionX/length)*12,
+              enemy.y-(directionY/length)*12
+            );
+
+            enemy.trailCooldown=1.15;
+          }
         }
         this.updateEnemyView(enemy);
       }
+      // Flüssigaluminium-Projektile aktualisieren
+      this.updateCrucibleProjectiles(dt);
+
+      // Bestehende Drossespuren aktualisieren
+      this.updateHazards(dt);
       this.updateEnemyHealthBar();
     }
 
@@ -852,14 +4743,14 @@
       if(this.attackBtn)this.attackBtn.setAlpha(this.attackCooldown>0?0.48:1);
       if(this.peitscheBtn){
         const cooling=this.peitscheCooldown>0;
-        this.peitscheBtn.setFillStyle(cooling?0x6b5942:0xc58a43,cooling?0.78:0.92);
+        this.peitscheBtn.setFillStyle(cooling?0x4f3a5f:0x75469b,cooling?0.78:0.92);
         this.peitscheLabel.setAlpha(cooling?0.65:1);
         this.peitscheCooldownText.setText(cooling?`${this.peitscheCooldown.toFixed(1)}s`:'BEREIT');
         this.peitscheCooldownText.setAlpha(cooling?0.9:0.75);
       }
       if(this.wirbelBtn){
         const cooling=this.wirbelCooldown>0;
-        this.wirbelBtn.setFillStyle(cooling?0x34545a:0x428e9b,cooling?0.78:0.92);
+        this.wirbelBtn.setFillStyle(cooling?0x4f3a5f:0x75469b,cooling?0.78:0.92);
         this.wirbelLabel.setAlpha(cooling?0.65:1);
         this.wirbelCooldownText.setText(cooling?`${this.wirbelCooldown.toFixed(1)}s`:'BEREIT');
         this.wirbelCooldownText.setAlpha(cooling?0.9:0.75);
@@ -880,25 +4771,84 @@
       if(this.keys.W.isDown||this.keys.UP.isDown)dy-=1;if(this.keys.S.isDown||this.keys.DOWN.isDown)dy+=1;
       if(this.joy.active){dx=this.joy.dx;dy=this.joy.dy;}
       const screenLen=Math.hypot(dx,dy);
+
+      // Seitliche Bewegungsrichtung für die Laufwerke speichern
+      let trackMoveX=0;
+      let trackMoveY=0;
+
       if(screenLen>0){
-        dx/=screenLen;dy/=screenLen;
-        const screenDx=dx,screenDy=dy;
+
+        dx/=screenLen;
+        dy/=screenLen;
+
+        const screenDx=dx;
+        const screenDy=dy;
+
+        trackMoveX=screenDx;
+        trackMoveY=screenDy;
         dx=screenDx/(2*ISO_X)+screenDy/(2*ISO_Y);
         dy=-screenDx/(2*ISO_X)+screenDy/(2*ISO_Y);
         const facingLength=Math.hypot(dx,dy)||1;
         this.lastFacing={x:dx/facingLength,y:dy/facingLength};
       }
+      // Delta-Laufwerke entsprechend der Bewegung ausrichten
+      this.updateVisoTrackOrientation(
+        trackMoveX,
+        trackMoveY,
+        dt
+      );
       if(!this.playerDead){
         let nx=this.player.x+dx*this.player.speed*dt,ny=this.player.y+dy*this.player.speed*dt;
         nx=Phaser.Math.Clamp(nx,145,WORLD_W-145);ny=Phaser.Math.Clamp(ny,145,WORLD_H-145);
         const r=this.player.radius;
-        for(const o of this.obstacles){if(Math.abs(nx-o.x)<o.hw+r&&Math.abs(this.player.y-o.y)<o.hh+r)nx=this.player.x;if(Math.abs(this.player.x-o.x)<o.hw+r&&Math.abs(ny-o.y)<o.hh+r)ny=this.player.y;}
-        this.player.x=nx;this.player.y=ny;
+
+        // Kollision mit Maschinen und Hindernissen
+        for(const o of this.obstacles){
+
+          if(
+            Math.abs(nx-o.x)<o.hw+r &&
+            Math.abs(this.player.y-o.y)<o.hh+r
+          ){
+            nx=this.player.x;
+          }
+          if(
+            Math.abs(this.player.x-o.x)<o.hw+r &&
+            Math.abs(ny-o.y)<o.hh+r
+          ){
+            ny=this.player.y;
+          }
+        }
+        // Kollision mit lebenden Gegnern
+        for(const enemy of this.enemies){
+
+          if(!enemy.alive)continue;
+          const minDistance=r+enemy.radius+3;
+          let dx=nx-enemy.x;
+          let dy=ny-enemy.y;
+          let distance=Math.hypot(dx,dy);
+          if(distance<minDistance){
+
+            // Verhindert Division durch null
+            if(distance<0.001){
+              dx=this.player.x-enemy.x;
+              dy=this.player.y-enemy.y;
+              distance=Math.hypot(dx,dy)||1;
+            }
+            // VISO außerhalb des Gegner-Kollisionsbereichs halten
+            nx=enemy.x+(dx/distance)*minDistance;
+            ny=enemy.y+(dy/distance)*minDistance;
+        }
+      }
+      this.player.x=nx;
+      this.player.y=ny;
+
       }
       const p=this.iso(this.player.x,this.player.y);this.playerView.setPosition(p.x,p.y);this.playerView.setDepth(p.y+10000);
       const bob=screenLen>0?Math.sin(this.time.now/95)*2:Math.sin(this.time.now/420)*1.2;this.playerView.setY(p.y+bob);
       this.updateEnemy(dt);
       this.updateAbilityButtons();
+      // RGB-Lebensstatusleuchte aktualisieren
+      this.updateVisoLamp();
     }
   }
 
