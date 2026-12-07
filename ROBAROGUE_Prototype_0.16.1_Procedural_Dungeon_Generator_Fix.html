@@ -1,0 +1,1854 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#17212b">
+<title>RobaRogue – Procedural Dungeon Generator 0.16.1</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; width:100%; height:100%; overflow:hidden; background:#17212b; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; touch-action:none; }
+  #game { width:100%; height:100%; display:flex; align-items:center; justify-content:center; }
+  #game canvas { display:block; width:100%; height:100%; object-fit:contain; }
+  #rotate { display:none; position:fixed; inset:0; z-index:10; background:#17212b; color:#fff; align-items:center; justify-content:center; text-align:center; padding:28px; }
+  #load-error { display:none; position:fixed; inset:0; z-index:50; background:#17212b; color:#fff; padding:10vh 8vw; font:16px/1.5 system-ui; text-align:center; }
+  @media (max-width: 700px) and (max-aspect-ratio: 1/1) { #rotate { display:flex; } }
+</style>
+</head>
+<body>
+<div id="game"></div>
+<div id="load-error"><h2>RobaRogue could not start</h2><p>The game library could not be loaded. Check your internet connection and reload the page.</p></div>
+<div id="rotate"><div><div style="font-size:42px">↻</div><h2>Please rotate your phone</h2><p>RobaRogue is designed for landscape orientation.</p></div></div>
+<script src="https://cdn.jsdelivr.net/npm/phaser@3.80.1/dist/phaser.min.js" onerror="document.getElementById('load-error').style.display='block'"></script>
+<script>
+(() => {
+  'use strict';
+
+  // ROBAROGUE – Procedural Dungeon Generator 0.16
+  // Seeded connected-room graph, configurable floor profiles, modular templates,
+  // normalized room assets, and the Encounter Director.
+
+  const VIEW_W = 960;
+  const VIEW_H = 540;
+  const ISO_X = 0.72;
+  const ISO_Y = 0.36;
+  const FIELD_SIZE = 80;
+  const PLAYER_RADIUS = 21;
+  const DEPTH_BASE = 1000;
+  const DEPTH_SCALE = 10;
+
+  // All room dimensions and shared gameplay clearances are configured here.
+  // Change width / height or their scale factors to resize every compatible template.
+  const ROOM_CONFIG = Object.freeze({
+    width:1080,
+    height:900,
+    scaleX:1.0,
+    scaleY:1.0,
+    openingWidth:160,
+    corridorWidth:160,
+    horizontalCorridorLength:300,
+    verticalCorridorLength:340,
+    safeRadius:190,
+    entryTriggerInset:64,
+    machineZonePadding:10,
+    maxMachineDimension:FIELD_SIZE*1.5,
+    placeholderSpawnLimit:4
+  });
+
+  const ROOM_WIDTH = ROOM_CONFIG.width*ROOM_CONFIG.scaleX;
+  const ROOM_HEIGHT = ROOM_CONFIG.height*ROOM_CONFIG.scaleY;
+  const ROOM_PROP_MAX = ROOM_CONFIG.maxMachineDimension;
+  // Outer factory wall stays at least two 80-unit floor fields away from every room edge.
+  const OUTER_WALL_CLEARANCE = FIELD_SIZE*2;
+  const DEMO_PROP_SEED = 0x5C0FFEE;
+  // Mutable bounds are calculated from the current room layout and machine bay.
+  const YARD = { x:-1100, y:-200, w:6900, h:2700 };
+  const project = (x,y) => ({x:(x-y)*ISO_X, y:(x+y)*ISO_Y});
+  const unproject = (sx,sy) => ({x:(sx/ISO_X+sy/ISO_Y)*0.5, y:(sy/ISO_Y-sx/ISO_X)*0.5});
+  const clamp = (v,min,max) => Math.max(min,Math.min(max,v));
+  const pointInRect = (x,y,r) => x>=r.x && x<=r.x+r.w && y>=r.y && y<=r.y+r.h;
+
+  // Deterministic random source: the same seed produces the same room asset choices.
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return function() {
+      a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  // Stable string hash for independent, reproducible room encounter seeds.
+  function hashString(value) {
+    let hash=2166136261;
+    for(let i=0;i<value.length;i++){
+      hash^=value.charCodeAt(i);
+      hash=Math.imul(hash,16777619);
+    }
+    return hash>>>0;
+  }
+
+  // Shared spawn sockets. Coordinates are normalized to each room, and the
+  // size class is consumed by the future Encounter Director.
+  const STANDARD_SPAWN_POINTS = Object.freeze([
+    // Twelve small/medium sockets form a ring around the central large socket.
+    {id:'S-N',u:0.5000,v:0.2667,size:'small'},
+    {id:'M-E',u:0.6944,v:0.5000,size:'medium'},
+    {id:'S-S',u:0.5000,v:0.7333,size:'small'},
+    {id:'M-W',u:0.3056,v:0.5000,size:'medium'},
+
+    {id:'S-SE-1',u:0.6684,v:0.6167,size:'small'},
+    {id:'M-SE-2',u:0.5972,v:0.7022,size:'medium'},
+    {id:'S-SW-2',u:0.4028,v:0.7022,size:'small'},
+    {id:'M-SW-1',u:0.3316,v:0.6167,size:'medium'},
+    {id:'S-NW-1',u:0.3316,v:0.3833,size:'small'},
+    {id:'M-NW-2',u:0.4028,v:0.2978,size:'medium'},
+    {id:'S-NE-2',u:0.5972,v:0.2978,size:'small'},
+    {id:'M-NE-1',u:0.6684,v:0.3833,size:'medium'},
+
+    {id:'L-C',u:0.5000,v:0.5000,size:'large'}
+  ]);
+
+  // Machine zones occupy peripheral areas only. Variants let one zone hold
+  // one larger machine, two compact assets, a control asset, or remain empty.
+  const STANDARD_MACHINE_ZONES = Object.freeze([
+    {
+      id:'north-west',rect:{u:0.055,v:0.065,w:0.29,h:0.235},
+      variants:[
+        {id:'single-utility',weight:1,placements:[{pool:'utility',u:0.50,v:0.50}]},
+        {id:'paired-minis',weight:2,placements:[{pool:'mini',u:0.27,v:0.50},{pool:'mini',u:0.73,v:0.50}]},
+        {id:'single-control',weight:1,placements:[{pool:'control',u:0.50,v:0.50}]},
+        {id:'empty',weight:4,placements:[]}
+      ]
+    },
+    {
+      id:'north-east',rect:{u:0.655,v:0.065,w:0.29,h:0.235},
+      variants:[
+        {id:'single-utility',weight:1,placements:[{pool:'utility',u:0.50,v:0.50}]},
+        {id:'paired-minis',weight:2,placements:[{pool:'mini',u:0.27,v:0.50},{pool:'mini',u:0.73,v:0.50}]},
+        {id:'single-control',weight:1,placements:[{pool:'control',u:0.50,v:0.50}]},
+        {id:'empty',weight:4,placements:[]}
+      ]
+    },
+    {
+      id:'south-west',rect:{u:0.055,v:0.70,w:0.29,h:0.235},
+      variants:[
+        {id:'single-utility',weight:1,placements:[{pool:'utility',u:0.50,v:0.50}]},
+        {id:'paired-minis',weight:2,placements:[{pool:'mini',u:0.27,v:0.50},{pool:'mini',u:0.73,v:0.50}]},
+        {id:'single-control',weight:1,placements:[{pool:'control',u:0.50,v:0.50}]},
+        {id:'empty',weight:4,placements:[]}
+      ]
+    },
+    {
+      id:'south-east',rect:{u:0.655,v:0.70,w:0.29,h:0.235},
+      variants:[
+        {id:'single-utility',weight:1,placements:[{pool:'utility',u:0.50,v:0.50}]},
+        {id:'paired-minis',weight:2,placements:[{pool:'mini',u:0.27,v:0.50},{pool:'mini',u:0.73,v:0.50}]},
+        {id:'single-control',weight:1,placements:[{pool:'control',u:0.50,v:0.50}]},
+        {id:'empty',weight:4,placements:[]}
+      ]
+    }
+  ]);
+
+  // Room template geometry is normalized. The dimensions come from ROOM_CONFIG,
+  // not from individual absolute coordinates stored in each template.
+  const ROOM_TEMPLATE_LIBRARY = Object.freeze({
+    endcap: {
+      label:'END CAP',sizeFactor:{width:1,height:1},
+      openings:[{side:'east',at:0.5}],
+      spawnPoints:STANDARD_SPAWN_POINTS,
+      machineZones:STANDARD_MACHINE_ZONES
+    },
+    straight: {
+      label:'STRAIGHT',sizeFactor:{width:1,height:1},
+      openings:[{side:'west',at:0.5},{side:'east',at:0.5}],
+      spawnPoints:STANDARD_SPAWN_POINTS,
+      machineZones:STANDARD_MACHINE_ZONES
+    },
+    corner: {
+      label:'CORNER',sizeFactor:{width:1,height:1},
+      openings:[{side:'north',at:0.5},{side:'east',at:0.5}],
+      spawnPoints:STANDARD_SPAWN_POINTS,
+      machineZones:STANDARD_MACHINE_ZONES
+    },
+    tee: {
+      label:'T-JUNCTION',sizeFactor:{width:1,height:1},
+      openings:[{side:'west',at:0.5},{side:'east',at:0.5},{side:'south',at:0.5}],
+      spawnPoints:STANDARD_SPAWN_POINTS,
+      machineZones:STANDARD_MACHINE_ZONES
+    },
+    cross: {
+      label:'CROSSROADS',sizeFactor:{width:1,height:1},
+      openings:[{side:'north',at:0.5},{side:'east',at:0.5},{side:'south',at:0.5},{side:'west',at:0.5}],
+      spawnPoints:STANDARD_SPAWN_POINTS,
+      machineZones:STANDARD_MACHINE_ZONES
+    }
+  });
+
+  // Assets are deliberately kept separate from room geometry and zone layouts.
+  const ROOM_ASSET_POOLS = Object.freeze({
+    control:[
+      {name:'CONTROL CABINET',kind:'cabinet',w:68,h:58,height:56,accent:0x42a1c2},
+      {name:'LOCAL CONTROL PANEL',kind:'cabinet',w:70,h:58,height:52,accent:0x4b9db8}
+    ],
+    utility:[
+      {name:'HYDRAULIC UNIT',kind:'machine',w:104,h:82,height:45,accent:0x4b91a8},
+      {name:'COOLANT PUMP',kind:'machine',w:96,h:78,height:43,accent:0x548c9b},
+      {name:'LARGE COOLANT SKID',kind:'machine',w:116,h:104,height:52,accent:0x527f91}
+    ],
+    mini:[
+      {name:'MINI PEDESTAL DRILL',kind:'drill',w:54,h:56,height:58,accent:0xc9a13f},
+      {name:'MINI PEDESTAL GRINDER',kind:'grinder',w:60,h:54,height:46,accent:0xc9a13f},
+      {name:'COMPACT TOOL STAND',kind:'bench',w:58,h:52,height:34,accent:0xd4a23a}
+    ]
+  });
+
+  // Encounter Director tuning. All values are prototype placeholders for balancing.
+  const ENCOUNTER_CONFIG = Object.freeze({
+    // User-tuned provisional balancing values
+    baseThreat:4,
+    threatPerClearedRoom:1.5,
+    maxThreat:20,
+    minimumBudgetRatio:0.80,
+    maxEnemiesPerRoom:8,
+    generationAttempts:100,
+    stopChanceAfterMinimum:0.18,
+    minimumEnemySpacing:24
+  });
+
+  const ENEMY_CATALOG = Object.freeze([
+    {
+      id:'slagLurker',label:'SLAG LURKER',shortLabel:'SLAG',
+      threatCost:1,spawnSize:'small',unlockAt:0,maxPerRoom:4,
+      weight:3.0,weightDecayPerRoom:0.65,minimumWeight:0.20,
+      hp:40,speed:48,visualScale:1.0,collisionRadius:20,
+      palette:{shadow:0x0b1216,outline:0x151d21,body:0x686057,shade:0x494039,glow:0xf27a32,eye:0xff9a38}
+    },
+    {
+      id:'plungerCharger',label:'PLUNGER CHARGER',shortLabel:'PLUNGER',
+      threatCost:2,spawnSize:'medium',unlockAt:1,maxPerRoom:2,
+      weight:1.5,
+      hp:72,speed:57,visualScale:1.12,collisionRadius:27,
+      palette:{shadow:0x101619,outline:0x1b252a,body:0x58666d,shade:0x35434a,glow:0xe1a13d,eye:0xffc15a}
+    },
+    {
+      id:'crucibleCaster',label:'CRUCIBLE CASTER',shortLabel:'CRUCIBLE',
+      threatCost:2,spawnSize:'medium',unlockAt:1,maxPerRoom:2,
+      weight:1.35,
+      hp:88,speed:39,visualScale:1.13,collisionRadius:28,
+      palette:{shadow:0x17100d,outline:0x311b16,body:0x98472a,shade:0x592c20,glow:0xff7629,eye:0xffd17a}
+    },
+    {
+      id:'ingotGolem',label:'INGOT GOLEM',shortLabel:'INGOT',
+      threatCost:4,spawnSize:'large',unlockAt:3,maxPerRoom:1,
+      weight:0.85,
+      hp:165,speed:27,visualScale:1.42,collisionRadius:39,
+      palette:{shadow:0x101719,outline:0x20292d,body:0x929b9b,shade:0x586368,glow:0xb8c3c4,eye:0xf1c66b}
+    },
+    {
+      id:'flashBladeStalker',label:'FLASH-BLADE STALKER',shortLabel:'FLASH',
+      threatCost:4,spawnSize:'medium',unlockAt:4,maxPerRoom:2,
+      weight:1.0,
+      hp:104,speed:73,visualScale:1.08,collisionRadius:26,
+      palette:{shadow:0x0c1114,outline:0x211c20,body:0x62636b,shade:0x36343b,glow:0xd44b54,eye:0xff7780}
+    },
+    {
+      id:'dieMoldJuggernaut',label:'DIE-MOLD JUGGERNAUT',shortLabel:'JUGGERNAUT',
+      threatCost:5,spawnSize:'large',unlockAt:4,maxPerRoom:1,
+      weight:0.7,
+      hp:220,speed:24,visualScale:1.5,collisionRadius:43,
+      palette:{shadow:0x101619,outline:0x151f23,body:0x59666c,shade:0x303c42,glow:0xd9a33d,eye:0xffc15a}
+    }
+  ]);
+
+  // Etage-specific generator profiles. Start, workshop and boss rooms are added
+  // separately and are not included in the combat-room count.
+  const FLOOR_PROFILES = Object.freeze({
+    compactCell:{
+      id:'compactCell',label:'COMPACT CELL',minCombatRooms:4,maxCombatRooms:6,
+      gridRadius:4,layoutAttempts:80
+    },
+    largeDieCasting:{
+      id:'largeDieCasting',label:'LARGE DIE CASTING',minCombatRooms:7,maxCombatRooms:8,
+      gridRadius:4,layoutAttempts:100
+    },
+    gigaCasting:{
+      id:'gigaCasting',label:'GIGA-CASTING',minCombatRooms:10,maxCombatRooms:12,
+      gridRadius:4,layoutAttempts:120
+    }
+  });
+
+  const DUNGEON_CONFIG = Object.freeze({
+    // Grid coordinates are logical room slots, not world pixels.
+    // The generator packs rooms into a connected polyomino before world placement.
+    preferredLoopRatio:0.16,
+    maxGrowthAttempts:80,
+    yardPadding:OUTER_WALL_CLEARANCE+260,
+    machineBayWidth:760,
+    machineBayHeight:600,
+    machineBayGap:240
+  });
+
+  function distancePointToSegment(px,py,ax,ay,bx,by) {
+    const dx=bx-ax, dy=by-ay;
+    const lenSq=dx*dx+dy*dy;
+    if(lenSq<=0.0001) return Math.hypot(px-ax,py-ay);
+    const t=clamp(((px-ax)*dx+(py-ay)*dy)/lenSq,0,1);
+    return Math.hypot(px-(ax+t*dx),py-(ay+t*dy));
+  }
+
+  class EnvironmentScene extends Phaser.Scene {
+    constructor() {
+      super('environment');
+      this.player={x:0,y:0,speed:245,radius:PLAYER_RADIUS};
+      this.rooms=[];
+      this.corridors=[];
+      this.railSegments=[];
+      this.obstacles=[];
+      this.depthEntries=[];
+      this.occluders=[];
+      this.enemies=[];
+      this.completedCombatRooms=0;
+      this.encounterHistory=[];
+      this.joystick={active:false,pointerId:null,dx:0,dy:0,homeX:88,homeY:0};
+      this.attackCooldown=0;
+      this.messageTimer=0;
+      this.layoutSeed=DEMO_PROP_SEED;
+      this.floorProfileId='compactCell';
+      this.propRng=mulberry32(this.layoutSeed);
+      this.debugVisible=false;
+      this.generatedCombatRoomCount=0;
+      this.layoutStats=null;
+    }
+
+    init(data={}) {
+      this.layoutSeed=Number.isInteger(data.seed)?(data.seed>>>0):DEMO_PROP_SEED;
+      this.floorProfileId=FLOOR_PROFILES[data.profileId]?data.profileId:'compactCell';
+      this.propRng=mulberry32((this.layoutSeed^0xA53C9E17)>>>0);
+    }
+
+    restartLayout(seed=this.layoutSeed,profileId=this.floorProfileId) {
+      this.scene.restart({seed:seed>>>0,profileId});
+    }
+
+    create() {
+      // Phaser can restart this same Scene instance when the seed or floor
+      // profile changes. Clear all run/layout collections before rebuilding.
+      this.rooms=[];
+      this.corridors=[];
+      this.railSegments=[];
+      this.obstacles=[];
+      this.depthEntries=[];
+      this.occluders=[];
+      this.enemies=[];
+      this.completedCombatRooms=0;
+      this.encounterHistory=[];
+      this.currentRoom=null;
+      this.generatedCombatRoomCount=0;
+      this.layoutStats=null;
+      this.attackCooldown=0;
+      this.messageTimer=0;
+      this.joystick={active:false,pointerId:null,dx:0,dy:0,homeX:88,homeY:0};
+
+      this.cameras.main.setBackgroundColor('#172127');
+      this.createFloorPlan();
+      this.createLayers();
+      this.drawContinuousYard();
+      this.drawFactoryBoundary();
+      this.drawRoomRailings();
+      this.drawCorridorRailings();
+      this.drawMachineBay();
+      this.drawFloorDecals();
+      this.createRoomMachines();
+      this.drawRoomDebug();
+      this.createOutsideWorkshopProps();
+      this.createExternalProductionLine();
+      // Spawn safe zones remain active in room data but are intentionally invisible.
+      this.drawGates();
+
+      this.playerView=this.createViso();
+      this.playerDepth=this.registerDepth(this.playerView,this.player.x,this.player.y,18);
+
+      this.keys=this.input.keyboard.addKeys('W,A,S,D,UP,DOWN,LEFT,RIGHT,SPACE,F1,R,N,ONE,TWO,THREE');
+      this.createHud();
+      this.createTouchControls();
+      this.cameras.main.startFollow(this.playerView,true,0.12,0.12);
+      this.cameras.main.setZoom(this.getCameraZoom());
+      const yardCorners=[
+        this.iso(YARD.x,YARD.y),this.iso(YARD.x+YARD.w,YARD.y),
+        this.iso(YARD.x+YARD.w,YARD.y+YARD.h),this.iso(YARD.x,YARD.y+YARD.h)
+      ];
+      const minScreenX=Math.min(...yardCorners.map(p=>p.x));
+      const maxScreenX=Math.max(...yardCorners.map(p=>p.x));
+      const minScreenY=Math.min(...yardCorners.map(p=>p.y));
+      const maxScreenY=Math.max(...yardCorners.map(p=>p.y));
+      this.cameras.main.setBounds(minScreenX-500,minScreenY-500,maxScreenX-minScreenX+1000,maxScreenY-minScreenY+1000);
+      this.scale.on('resize',()=>{
+        this.cameras.main.setZoom(this.getCameraZoom());
+        this.placeTouchControls();
+      });
+      this.refreshHud();
+      this.sortDepth();
+    }
+
+    // ---------------------------------------------------------------------
+    // FLOOR PLAN: one continuous yard, three fenced combat rooms and alleys
+    // ---------------------------------------------------------------------
+    // ---------------------------------------------------------------------
+    // PROCEDURAL DUNGEON GENERATOR
+    // ---------------------------------------------------------------------
+    getCellKey(gx,gy) {
+      return `${gx},${gy}`;
+    }
+
+    getCellNeighbors(gx,gy,cellsByKey) {
+      const directions=[
+        {side:'north',dx:0,dy:-1},
+        {side:'east',dx:1,dy:0},
+        {side:'south',dx:0,dy:1},
+        {side:'west',dx:-1,dy:0}
+      ];
+      return directions
+        .map(d=>({...d,cell:cellsByKey.get(this.getCellKey(gx+d.dx,gy+d.dy))||null}))
+        .filter(d=>d.cell);
+    }
+
+    chooseWeighted(items,rng,weightFn) {
+      if(!items.length)return null;
+      const weights=items.map(item=>Math.max(0,weightFn(item)));
+      const total=weights.reduce((sum,w)=>sum+w,0);
+      if(total<=0)return items[Math.floor(rng()*items.length)];
+      let roll=rng()*total;
+      for(let i=0;i<items.length;i++){
+        roll-=weights[i];
+        if(roll<=0)return items[i];
+      }
+      return items[items.length-1];
+    }
+
+    generateConnectedCells(count,rng,radius=4) {
+      const cells=[{gx:0,gy:0}];
+      const occupied=new Map([[this.getCellKey(0,0),cells[0]]]);
+
+      while(cells.length<count){
+        const frontier=new Map();
+        for(const cell of cells){
+          for(const d of [{dx:0,dy:-1},{dx:1,dy:0},{dx:0,dy:1},{dx:-1,dy:0}]){
+            const gx=cell.gx+d.dx,gy=cell.gy+d.dy;
+            if(Math.abs(gx)>radius||Math.abs(gy)>radius)continue;
+            const key=this.getCellKey(gx,gy);
+            if(occupied.has(key))continue;
+            if(!frontier.has(key)){
+              const neighborCount=this.getCellNeighbors(gx,gy,occupied).length;
+              frontier.set(key,{gx,gy,neighborCount});
+            }
+          }
+        }
+        let candidates=[...frontier.values()];
+        if(!candidates.length)return null;
+
+        // Encourage a few loops rather than producing only a branching tree.
+        if(cells.length===count-1&&count>=7){
+          const loopCandidates=candidates.filter(c=>c.neighborCount>=2);
+          if(loopCandidates.length)candidates=loopCandidates;
+        }
+
+        const chosen=this.chooseWeighted(candidates,rng,c=>{
+          if(c.neighborCount===1)return 1.0;
+          if(c.neighborCount===2)return 2.15;
+          if(c.neighborCount===3)return 1.0;
+          return 0.25;
+        });
+        cells.push(chosen);
+        occupied.set(this.getCellKey(chosen.gx,chosen.gy),chosen);
+      }
+      return cells;
+    }
+
+    findBossAttachment(cells,rng) {
+      const occupied=new Map(cells.map(c=>[this.getCellKey(c.gx,c.gy),c]));
+      const minX=Math.min(...cells.map(c=>c.gx));
+      const maxX=Math.max(...cells.map(c=>c.gx));
+      const minY=Math.min(...cells.map(c=>c.gy));
+      const maxY=Math.max(...cells.map(c=>c.gy));
+      const candidates=[];
+      const add=(gx,gy)=>{
+        const key=this.getCellKey(gx,gy);
+        if(occupied.has(key))return;
+        const neighbors=this.getCellNeighbors(gx,gy,occupied);
+        if(neighbors.length!==1)return;
+        const outside=gx<minX||gx>maxX||gy<minY||gy>maxY;
+        if(outside)candidates.push({gx,gy,anchor:neighbors[0].cell});
+      };
+      for(let x=minX-1;x<=maxX+1;x++){
+        add(x,minY-1);add(x,maxY+1);
+      }
+      for(let y=minY;y<=maxY;y++){
+        add(minX-1,y);add(maxX+1,y);
+      }
+      if(!candidates.length)return null;
+      const centerX=(minX+maxX)/2,centerY=(minY+maxY)/2;
+      const scored=candidates.map(c=>({
+        ...c,
+        score:Math.abs(c.gx-centerX)+Math.abs(c.gy-centerY)+rng()*0.35
+      })).sort((a,b)=>b.score-a.score);
+      // Choose among the outermost candidates to keep the boss room on the rim.
+      const top=scored.slice(0,Math.max(1,Math.ceil(scored.length*0.35)));
+      return top[Math.floor(rng()*top.length)];
+    }
+
+    getTemplateForDirections(directions) {
+      const dirs=new Set(directions);
+      const same=(values)=>values.length===dirs.size&&values.every(v=>dirs.has(v));
+      if(dirs.size===1){
+        const side=[...dirs][0];
+        const rotation=({east:0,south:1,west:2,north:3})[side];
+        return {templateId:'endcap',rotation};
+      }
+      if(dirs.size===2){
+        if(same(['east','west']))return {templateId:'straight',rotation:0};
+        if(same(['north','south']))return {templateId:'straight',rotation:1};
+        const rotations=[
+          {dirs:['north','east'],rotation:0},
+          {dirs:['east','south'],rotation:1},
+          {dirs:['south','west'],rotation:2},
+          {dirs:['west','north'],rotation:3}
+        ];
+        const match=rotations.find(r=>same(r.dirs));
+        if(match)return {templateId:'corner',rotation:match.rotation};
+      }
+      if(dirs.size===3){
+        const missing=['north','east','south','west'].find(d=>!dirs.has(d));
+        const rotation=({north:0,east:1,south:2,west:3})[missing];
+        return {templateId:'tee',rotation};
+      }
+      if(dirs.size===4)return {templateId:'cross',rotation:0};
+      throw new Error(`No room template supports openings: ${[...dirs].join(', ')}`);
+    }
+
+    createFloorPlan() {
+      const profile=FLOOR_PROFILES[this.floorProfileId]||FLOOR_PROFILES.compactCell;
+      const layoutRng=mulberry32((this.layoutSeed^hashString(profile.id+'-dungeon'))>>>0);
+      const combatCount=profile.minCombatRooms+Math.floor(layoutRng()*(profile.maxCombatRooms-profile.minCombatRooms+1));
+      const requiredRooms=combatCount+2; // Start + workshop + combat rooms.
+      let normalCells=null,bossAttachment=null;
+
+      for(let attempt=0;attempt<profile.layoutAttempts;attempt++){
+        const candidate=this.generateConnectedCells(requiredRooms,layoutRng,profile.gridRadius);
+        if(!candidate)continue;
+        const candidateMap=new Map(candidate.map(c=>[this.getCellKey(c.gx,c.gy),c]));
+        const candidateEdges=candidate.reduce((sum,c)=>sum+this.getCellNeighbors(c.gx,c.gy,candidateMap).length,0)/2;
+        const candidateLoops=candidateEdges-candidate.length+1;
+        // Every generated floor should offer at least one alternative route.
+        if(candidateLoops<1)continue;
+        const boss=this.findBossAttachment(candidate,layoutRng);
+        if(boss){normalCells=candidate;bossAttachment=boss;break;}
+      }
+      if(!normalCells||!bossAttachment){
+        throw new Error(`Dungeon generation failed for ${profile.label}. Try a larger grid radius or more layout attempts.`);
+      }
+
+      const normalMap=new Map(normalCells.map(c=>[this.getCellKey(c.gx,c.gy),c]));
+      const bossCell={gx:bossAttachment.gx,gy:bossAttachment.gy,role:'boss'};
+      const allCells=[...normalCells,bossCell];
+      const allMap=new Map(allCells.map(c=>[this.getCellKey(c.gx,c.gy),c]));
+
+      // Pick a leaf start room away from the boss attachment when possible.
+      const leaves=normalCells.filter(c=>this.getCellNeighbors(c.gx,c.gy,normalMap).length===1);
+      const bossAnchor=bossAttachment.anchor;
+      const startPool=(leaves.length?leaves:normalCells).filter(c=>c!==bossAnchor);
+      const startCandidates=startPool.length?startPool:(leaves.length?leaves:normalCells);
+      const farthestStart=Math.max(...startCandidates.map(c=>Math.abs(c.gx-bossAnchor.gx)+Math.abs(c.gy-bossAnchor.gy)));
+      const startChoices=startCandidates.filter(c=>Math.abs(c.gx-bossAnchor.gx)+Math.abs(c.gy-bossAnchor.gy)>=farthestStart-1);
+      const startCell=startChoices[Math.floor(layoutRng()*startChoices.length)];
+      startCell.role='start';
+
+      // Workshop is placed toward the interior, preferring a room with multiple links.
+      const centerX=normalCells.reduce((sum,c)=>sum+c.gx,0)/normalCells.length;
+      const centerY=normalCells.reduce((sum,c)=>sum+c.gy,0)/normalCells.length;
+      const workshopCandidates=normalCells.filter(c=>c!==startCell);
+      workshopCandidates.sort((a,b)=>{
+        const degreeA=this.getCellNeighbors(a.gx,a.gy,normalMap).length;
+        const degreeB=this.getCellNeighbors(b.gx,b.gy,normalMap).length;
+        const scoreA=Math.hypot(a.gx-centerX,a.gy-centerY)-degreeA*0.35;
+        const scoreB=Math.hypot(b.gx-centerX,b.gy-centerY)-degreeB*0.35;
+        return scoreA-scoreB;
+      });
+      const workshopPool=workshopCandidates.slice(0,Math.min(3,workshopCandidates.length));
+      const workshopCell=workshopPool[Math.floor(layoutRng()*workshopPool.length)];
+      workshopCell.role='workshop';
+
+      for(const cell of normalCells){if(!cell.role)cell.role='combat';}
+      bossCell.role='boss';
+
+      // Stable world placement from grid coordinates.
+      const minGX=Math.min(...allCells.map(c=>c.gx));
+      const maxGX=Math.max(...allCells.map(c=>c.gx));
+      const minGY=Math.min(...allCells.map(c=>c.gy));
+      const maxGY=Math.max(...allCells.map(c=>c.gy));
+      const gapX=ROOM_CONFIG.horizontalCorridorLength;
+      const gapY=ROOM_CONFIG.verticalCorridorLength;
+      const stepX=ROOM_WIDTH+gapX;
+      const stepY=ROOM_HEIGHT+gapY;
+      const baseX=260;
+      const baseY=260;
+
+      const ordered=allCells.slice().sort((a,b)=>a.gy-b.gy||a.gx-b.gx);
+      let combatId=0;
+      for(let i=0;i<ordered.length;i++){
+        const cell=ordered[i];
+        const key=this.getCellKey(cell.gx,cell.gy);
+        const directions=this.getCellNeighbors(cell.gx,cell.gy,allMap).map(n=>n.side);
+        const template=this.getTemplateForDirections(directions);
+        const id=cell.role==='start'?'START':cell.role==='workshop'?'WORKSHOP':cell.role==='boss'?'BOSS':`C${String(++combatId).padStart(2,'0')}`;
+        const x=baseX+(cell.gx-minGX)*stepX;
+        const y=baseY+(cell.gy-minGY)*stepY;
+        const room=this.createRoomFromTemplate(template.templateId,id,x,y,template.rotation);
+        room.role=cell.role;
+        room.gridX=cell.gx;
+        room.gridY=cell.gy;
+        room.entered=false;
+        room.neighborKeys=this.getCellNeighbors(cell.gx,cell.gy,allMap).map(n=>this.getCellKey(n.cell.gx,n.cell.gy));
+        room.state=cell.role==='combat'?'unvisited':(cell.role==='boss'?'boss-ready':'safe');
+        this.rooms.push(room);
+        cell.room=room;
+      }
+
+      const roomByGrid=new Map(this.rooms.map(r=>[this.getCellKey(r.gridX,r.gridY),r]));
+      this.corridors=[];
+      for(const cell of ordered){
+        const room=cell.room;
+        const east=roomByGrid.get(this.getCellKey(cell.gx+1,cell.gy));
+        const south=roomByGrid.get(this.getCellKey(cell.gx,cell.gy+1));
+        if(east)this.corridors.push(this.createCorridorBetween(room,'east',east,'west',`${room.id}-${east.id}`));
+        if(south)this.corridors.push(this.createCorridorBetween(room,'south',south,'north',`${room.id}-${south.id}`));
+      }
+
+      this.startRoom=this.rooms.find(r=>r.role==='start');
+      this.workshopRoom=this.rooms.find(r=>r.role==='workshop');
+      this.bossRoom=this.rooms.find(r=>r.role==='boss');
+      this.generatedCombatRoomCount=combatCount;
+      this.profile=profile;
+      this.layoutStats={
+        seed:this.layoutSeed,
+        floorProfile:profile.id,
+        combatRooms:combatCount,
+        totalRooms:this.rooms.length,
+        corridorCount:this.corridors.length,
+        loopCount:this.corridors.length-this.rooms.length+1
+      };
+
+      // Separate outside machine bay: never consumes a room or corridor cell.
+      const minRoomX=Math.min(...this.rooms.map(r=>r.x));
+      const minRoomY=Math.min(...this.rooms.map(r=>r.y));
+      this.machineBay={
+        x:minRoomX-DUNGEON_CONFIG.machineBayWidth-DUNGEON_CONFIG.machineBayGap,
+        y:minRoomY+ROOM_HEIGHT*0.25,
+        w:DUNGEON_CONFIG.machineBayWidth,
+        h:DUNGEON_CONFIG.machineBayHeight
+      };
+
+      this.player.x=this.startRoom.x+this.startRoom.w/2;
+      this.player.y=this.startRoom.y+this.startRoom.h/2;
+
+      // Include the small service props above the dashed machine bay when sizing the yard.
+      const propBounds={x:this.machineBay.x,y:this.machineBay.y-370,w:390,h:330};
+      const bounds=[...this.rooms,...this.corridors,this.machineBay,propBounds];
+      const minX=Math.min(...bounds.map(b=>b.x));
+      const minY=Math.min(...bounds.map(b=>b.y));
+      const maxX=Math.max(...bounds.map(b=>b.x+b.w));
+      const maxY=Math.max(...bounds.map(b=>b.y+b.h));
+      const padding=DUNGEON_CONFIG.yardPadding;
+      YARD.x=minX-padding;YARD.y=minY-padding;
+      YARD.w=maxX-minX+padding*2;YARD.h=maxY-minY+padding*2;
+
+      this.validateRoomConnections();
+      this.propRng=mulberry32((this.layoutSeed^hashString(profile.id+'-assets'))>>>0);
+    }
+
+    createCorridorBetween(roomA,sideA,roomB,sideB,id) {
+      const width=ROOM_CONFIG.corridorWidth;
+      if(sideA==='east'&&sideB==='west'){
+        const x=roomA.x+roomA.w;
+        const gap=roomB.x-x;
+        const centerA=roomA.y+roomA.h/2;
+        const centerB=roomB.y+roomB.h/2;
+        if(gap<=0||Math.abs(centerA-centerB)>1)throw new Error(`Invalid horizontal connection ${id}.`);
+        return {id,x,y:centerA-width/2,w:gap,h:width,axis:'horizontal'};
+      }
+      if(sideA==='south'&&sideB==='north'){
+        const y=roomA.y+roomA.h;
+        const gap=roomB.y-y;
+        const centerA=roomA.x+roomA.w/2;
+        const centerB=roomB.x+roomB.w/2;
+        if(gap<=0||Math.abs(centerA-centerB)>1)throw new Error(`Invalid vertical connection ${id}.`);
+        return {id,x:centerA-width/2,y,w:width,h:gap,axis:'vertical'};
+      }
+      throw new Error(`Unsupported corridor orientation for ${id}.`);
+    }
+
+    createRoomFromTemplate(templateId,id,x,y,rotation=0) {
+      const template=ROOM_TEMPLATE_LIBRARY[templateId];
+      if(!template)throw new Error(`Unknown room template: ${templateId}`);
+      const turns=((rotation%4)+4)%4;
+      const baseW=ROOM_CONFIG.width*ROOM_CONFIG.scaleX*(template.sizeFactor?.width??1);
+      const baseH=ROOM_CONFIG.height*ROOM_CONFIG.scaleY*(template.sizeFactor?.height??1);
+      // Keep the room slot dimensions fixed when rotating a template. Only the
+      // normalized ports, machine zones and spawn sockets rotate within the slot.
+      const w=baseW;
+      const h=baseH;
+
+      const rotateSide=(side,at)=>{
+        let s=side,t=at;
+        for(let i=0;i<turns;i++){
+          if(s==='north')s='east';
+          else if(s==='east'){s='south';t=1-t;}
+          else if(s==='south')s='west';
+          else {s='north';t=1-t;}
+        }
+        return {side:s,at:t};
+      };
+      const rotatePoint=(u,v)=>{
+        for(let i=0;i<turns;i++){const nextU=1-v;const nextV=u;u=nextU;v=nextV;}
+        return {u,v};
+      };
+      const rotateRect=(rect)=>{
+        let r={...rect};
+        for(let i=0;i<turns;i++){
+          r={u:1-(r.v+r.h),v:r.u,w:r.h,h:r.w};
+        }
+        return r;
+      };
+
+      const openings=template.openings.map(opening=>{
+        const rotated=rotateSide(opening.side,opening.at);
+        const center=(rotated.side==='north'||rotated.side==='south')
+          ? x+rotated.at*w
+          : y+rotated.at*h;
+        return {side:rotated.side,center,width:ROOM_CONFIG.openingWidth,label:`ROOM ${id} CONNECTOR`};
+      });
+
+      const spawnPoints=template.spawnPoints.map(p=>{
+        const q=rotatePoint(p.u,p.v);
+        return {id:p.id,x:x+q.u*w,y:y+q.v*h,size:p.size};
+      });
+
+      const machineZones=template.machineZones.map(zone=>{
+        const r=rotateRect(zone.rect);
+        return {
+          id:zone.id,
+          x:x+r.u*w,y:y+r.v*h,w:r.w*w,h:r.h*h,
+          variants:zone.variants,
+          selectedVariant:null
+        };
+      });
+
+      return {
+        id,templateId,templateLabel:template.label,rotation,
+        x,y,w,h,openings,spawnPoints,machineZones,
+        state:'unvisited',safeRadius:ROOM_CONFIG.safeRadius,enemies:[]
+      };
+    }
+
+    validateRoomConnections() {
+      const openingExists=(room,side,center)=>room.openings.some(o=>o.side===side&&Math.abs(o.center-center)<2);
+      for(const c of this.corridors){
+        let roomA,roomB,sideA,sideB,center;
+        if(c.axis==='horizontal'){
+          roomA=this.rooms.find(r=>Math.abs((r.x+r.w)-c.x)<2 && Math.abs((r.y+r.h/2)-(c.y+c.h/2))<2);
+          roomB=this.rooms.find(r=>Math.abs(r.x-(c.x+c.w))<2 && Math.abs((r.y+r.h/2)-(c.y+c.h/2))<2);
+          sideA='east';sideB='west';center=c.y+c.h/2;
+        }else{
+          roomA=this.rooms.find(r=>Math.abs((r.y+r.h)-c.y)<2 && Math.abs((r.x+r.w/2)-(c.x+c.w/2))<2);
+          roomB=this.rooms.find(r=>Math.abs(r.y-(c.y+c.h))<2 && Math.abs((r.x+r.w/2)-(c.x+c.w/2))<2);
+          sideA='south';sideB='north';center=c.x+c.w/2;
+        }
+        if(!roomA||!roomB||!openingExists(roomA,sideA,center)||!openingExists(roomB,sideB,center)){
+          throw new Error(`Corridor ${c.id} does not match room-template openings.`);
+        }
+      }
+    }
+
+    createLayers() {
+      this.floorGraphics=this.add.graphics().setDepth(0);
+      this.floorDecalGraphics=this.add.graphics().setDepth(15);
+      this.boundaryGraphics=this.add.graphics().setDepth(100);
+      this.railGraphics=this.add.graphics().setDepth(450);
+      this.gateGraphics=this.add.graphics().setDepth(480);
+      this.debugGraphics=this.add.graphics().setDepth(490);
+      this.labelLayer=this.add.container(0,0).setDepth(600);
+    }
+
+    getCameraZoom() {
+      const shortSide=Math.min(this.scale.width,this.scale.height);
+      if(shortSide<500)return 0.62;
+      if(shortSide<700)return 0.72;
+      if(this.scale.width<900)return 0.85;
+      return 1.0;
+    }
+
+    iso(x,y){return project(x,y);}
+
+    addPoly(g,points,fill,alpha=1,outline=0x10181c,lineWidth=2) {
+      g.fillStyle(fill,alpha);
+      g.beginPath();g.moveTo(points[0].x,points[0].y);
+      for(let i=1;i<points.length;i++)g.lineTo(points[i].x,points[i].y);
+      g.closePath();g.fillPath();
+      if(lineWidth>0){g.lineStyle(lineWidth,outline,1);g.strokePath();}
+    }
+
+    drawContinuousYard() {
+      const g=this.floorGraphics;
+      const corners=[
+        this.iso(YARD.x,YARD.y),this.iso(YARD.x+YARD.w,YARD.y),
+        this.iso(YARD.x+YARD.w,YARD.y+YARD.h),this.iso(YARD.x,YARD.y+YARD.h)
+      ];
+      this.addPoly(g,corners,0x293438,1,0x11191d,5);
+
+      // Continuous factory floor: same paving extends between and beyond rooms.
+      let ix=0;
+      for(let x=YARD.x;x<YARD.x+YARD.w;x+=120,ix++){
+        let iy=0;
+        for(let y=YARD.y;y<YARD.y+YARD.h;y+=120,iy++){
+          const x2=Math.min(x+120,YARD.x+YARD.w),y2=Math.min(y+120,YARD.y+YARD.h);
+          const p=[this.iso(x,y),this.iso(x2,y),this.iso(x2,y2),this.iso(x,y2)];
+          const shades=[0x303b40,0x2d383c,0x323d41,0x2a3539];
+          this.addPoly(g,p,shades[(ix*3+iy*5)%shades.length],1,0x728084,0.45);
+          if((ix+iy)%2===0){
+            const q=this.iso(x+60,y+60);
+            g.fillStyle(0x151e22,0.65);g.fillCircle(q.x,q.y,1.8);
+            g.fillStyle(0x9ba7a6,0.45);g.fillCircle(q.x,q.y,0.8);
+          }
+        }
+      }
+
+      // Rooms are identified by their geometry and low perimeter railings;
+      // no room-name labels are drawn in the world.
+      for(const room of this.rooms){
+        const p=[this.iso(room.x,room.y),this.iso(room.x+room.w,room.y),this.iso(room.x+room.w,room.y+room.h),this.iso(room.x,room.y+room.h)];
+        g.lineStyle(2,0xc0a256,0.16);
+        for(let i=0;i<4;i++)g.lineBetween(p[i].x,p[i].y,p[(i+1)%4].x,p[(i+1)%4].y);
+      }
+
+      // Corridor floor markings are integrated in the continuous paving.
+      for(const c of this.corridors){
+        const a=c.axis==='horizontal'
+          ? this.iso(c.x+12,c.y+c.h/2)
+          : this.iso(c.x+c.w/2,c.y+12);
+        const b=c.axis==='horizontal'
+          ? this.iso(c.x+c.w-12,c.y+c.h/2)
+          : this.iso(c.x+c.w/2,c.y+c.h-12);
+        g.lineStyle(2,0xe4b442,0.32);g.lineBetween(a.x,a.y,b.x,b.y);
+      }
+    }
+
+    // ---------------------------------------------------------------------
+    // FACTORY OUTER WALL – bounds the decorated yard
+    // ---------------------------------------------------------------------
+    drawFactoryBoundary() {
+      const g=this.boundaryGraphics;
+      const h=94;
+      const edges=[
+        [[YARD.x,YARD.y],[YARD.x+YARD.w,YARD.y]],
+        [[YARD.x+YARD.w,YARD.y],[YARD.x+YARD.w,YARD.y+YARD.h]],
+        [[YARD.x+YARD.w,YARD.y+YARD.h],[YARD.x,YARD.y+YARD.h]],
+        [[YARD.x,YARD.y+YARD.h],[YARD.x,YARD.y]]
+      ];
+      for(const [[ax,ay],[bx,by]] of edges){
+        const a=this.iso(ax,ay),b=this.iso(bx,by);
+        const topA={x:a.x,y:a.y-h},topB={x:b.x,y:b.y-h};
+        this.addPoly(g,[a,b,topB,topA],0x29353a,1,0x0d1519,3);
+        g.lineStyle(4,0x647276,0.85);g.lineBetween(topA.x,topA.y,topB.x,topB.y);
+        g.lineStyle(3,0xe0b342,0.68);g.lineBetween(a.x,a.y-3,b.x,b.y-3);
+        const len=Math.hypot(b.x-a.x,b.y-a.y),posts=Math.floor(len/105);
+        for(let i=1;i<posts;i++){
+          const t=i/posts,px=Phaser.Math.Linear(a.x,b.x,t),py=Phaser.Math.Linear(a.y,b.y,t);
+          g.fillStyle(0x11191d,1);g.fillRect(px-4,py-h,8,h);
+          g.fillStyle(0x788589,1);g.fillRect(px-2,py-h+4,3,h-8);
+        }
+      }
+    }
+
+    // ---------------------------------------------------------------------
+    // LOW YELLOW ROOM RAILINGS – single lower bar; openings match corridor entrances
+    // ---------------------------------------------------------------------
+    getRoomSide(room,side) {
+      if(side==='north')return {axis:'x',fixed:room.y,start:room.x,end:room.x+room.w};
+      if(side==='south')return {axis:'x',fixed:room.y+room.h,start:room.x,end:room.x+room.w};
+      if(side==='west')return {axis:'y',fixed:room.x,start:room.y,end:room.y+room.h};
+      return {axis:'y',fixed:room.x+room.w,start:room.y,end:room.y+room.h};
+    }
+
+    worldPoint(axis,fixed,along){return axis==='x'?{x:along,y:fixed}:{x:fixed,y:along};}
+
+    addRailSegment(a,b,addCollision=true) {
+      this.drawLowRail(a,b);
+      if(addCollision)this.railSegments.push({a,b});
+    }
+
+    drawLowRail(aW,bW) {
+      const g=this.railGraphics;
+      const a=this.iso(aW.x,aW.y),b=this.iso(bW.x,bW.y);
+      // One low yellow crossbar only; short posts make it a boundary cue,
+      // not a visual wall around the combat arena.
+      const railZ=17;
+      g.lineStyle(8,0x182226,1);g.lineBetween(a.x,a.y-railZ,b.x,b.y-railZ);
+      g.lineStyle(4,0xe2b43e,0.98);g.lineBetween(a.x,a.y-railZ,b.x,b.y-railZ);
+      g.lineStyle(1.2,0xffdc72,0.7);g.lineBetween(a.x,a.y-railZ-1,b.x,b.y-railZ-1);
+      const len=Math.hypot(bW.x-aW.x,bW.y-aW.y),count=Math.max(1,Math.floor(len/58));
+      for(let i=0;i<=count;i++){
+        const t=i/count,wx=Phaser.Math.Linear(aW.x,bW.x,t),wy=Phaser.Math.Linear(aW.y,bW.y,t);
+        const p=this.iso(wx,wy);
+        g.lineStyle(7,0x141d21,1);g.lineBetween(p.x,p.y,p.x,p.y-25);
+        g.lineStyle(3.5,0xc99d34,1);g.lineBetween(p.x,p.y-2,p.x,p.y-24);
+        g.fillStyle(0x899496,0.9);g.fillCircle(p.x,p.y-3,1.8);
+      }
+    }
+
+    drawRoomRailings() {
+      for(const room of this.rooms){
+        for(const side of ['north','east','south','west']){
+          const edge=this.getRoomSide(room,side);
+          const openings=room.openings.filter(o=>o.side===side)
+            .map(o=>({start:o.center-o.width/2,end:o.center+o.width/2}))
+            .sort((a,b)=>a.start-b.start);
+          let cursor=edge.start;
+          for(const op of openings){
+            if(op.start>cursor){
+              const a=this.worldPoint(edge.axis,edge.fixed,cursor),b=this.worldPoint(edge.axis,edge.fixed,op.start);
+              this.addRailSegment(a,b,true);
+            }
+            cursor=Math.max(cursor,op.end);
+          }
+          if(cursor<edge.end){
+            const a=this.worldPoint(edge.axis,edge.fixed,cursor),b=this.worldPoint(edge.axis,edge.fixed,edge.end);
+            this.addRailSegment(a,b,true);
+          }
+        }
+      }
+    }
+
+    drawCorridorRailings() {
+      // Every corridor receives two side rails. Its ends remain open into rooms.
+      for(const c of this.corridors){
+        if(c.axis==='horizontal'){
+          this.addRailSegment({x:c.x,y:c.y},{x:c.x+c.w,y:c.y},true);
+          this.addRailSegment({x:c.x,y:c.y+c.h},{x:c.x+c.w,y:c.y+c.h},true);
+        }else{
+          this.addRailSegment({x:c.x,y:c.y},{x:c.x,y:c.y+c.h},true);
+          this.addRailSegment({x:c.x+c.w,y:c.y},{x:c.x+c.w,y:c.y+c.h},true);
+        }
+      }
+    }
+
+    // ---------------------------------------------------------------------
+    // EXTERNAL MACHINE BAY – large assets stay inside its dashed floor-marked zone
+    // ---------------------------------------------------------------------
+    drawDashedFloorSegment(aW,bW,dashLength=30,gapLength=20) {
+      const g=this.floorDecalGraphics;
+      const dx=bW.x-aW.x,dy=bW.y-aW.y,len=Math.hypot(dx,dy)||1;
+      const ux=dx/len,uy=dy/len;
+      for(let start=0;start<len;start+=dashLength+gapLength){
+        const end=Math.min(len,start+dashLength);
+        const a=this.iso(aW.x+ux*start,aW.y+uy*start);
+        const b=this.iso(aW.x+ux*end,aW.y+uy*end);
+        g.lineStyle(4,0x171f22,0.9);g.lineBetween(a.x,a.y+2,b.x,b.y+2);
+        g.lineStyle(2.6,0xe3b43e,1);g.lineBetween(a.x,a.y,b.x,b.y);
+      }
+    }
+
+    drawMachineBay() {
+      const b=this.machineBay;
+      const a={x:b.x,y:b.y},c={x:b.x+b.w,y:b.y},d={x:b.x+b.w,y:b.y+b.h},e={x:b.x,y:b.y+b.h};
+      // The Trim Press / Melt Transfer area is outlined on the floor only.
+      // Unlike room rails, this marking is decorative and never blocks VISO.
+      this.drawDashedFloorSegment(a,c);
+      this.drawDashedFloorSegment(c,d);
+      this.drawDashedFloorSegment(d,e);
+      this.drawDashedFloorSegment(e,a);
+    }
+
+    // ---------------------------------------------------------------------
+    // FLOOR DECOR: oil, hand tools and damaged floor plates
+    // ---------------------------------------------------------------------
+    drawFloorDecals() {
+      const g=this.floorDecalGraphics;
+      const oil=(x,y,rx,ry)=>{
+        const p=this.iso(x,y);
+        g.fillStyle(0x080e11,0.35);g.fillEllipse(p.x+2,p.y+4,rx*2.15,ry*2.1);
+        g.fillStyle(0x111719,0.92);g.fillEllipse(p.x,p.y,rx*2,ry*2);
+        g.fillStyle(0x4d5650,0.42);g.fillEllipse(p.x-rx*.18,p.y-ry*.15,rx*1.1,ry*.65);
+        g.lineStyle(1.2,0x9ca49a,.25);g.strokeEllipse(p.x-rx*.15,p.y-ry*.18,rx*1.25,ry*.7);
+      };
+      const tool=(x,y,angle=0)=>{
+        const p=this.iso(x,y),len=18,ax=Math.cos(angle),ay=Math.sin(angle);
+        g.lineStyle(4,0x171f23,1);g.lineBetween(p.x-ax*len/2,p.y-ay*len/2,p.x+ax*len/2,p.y+ay*len/2);
+        g.lineStyle(2.2,0x9aa6a5,.95);g.lineBetween(p.x-ax*len/2,p.y-ay*len/2,p.x+ax*len/2,p.y+ay*len/2);
+        g.lineStyle(2.2,0x9aa6a5,.95);g.strokeCircle(p.x+ax*len/2,p.y+ay*len/2,4);
+        g.fillStyle(0x29353a,1);g.fillCircle(p.x-ax*len/2,p.y-ay*len/2,2.5);
+      };
+      const damaged=(x,y,size=34)=>{
+        const p=this.iso(x,y);
+        const pts=[{x:p.x-size,y:p.y-10},{x:p.x+size*.65,y:p.y-size*.45},{x:p.x+size,y:p.y+9},{x:p.x-size*.6,y:p.y+size*.45}];
+        this.addPoly(g,pts,0x1b2529,.95,0x11191d,2);
+        g.lineStyle(2,0x7b888a,.75);g.lineBetween(p.x-size*.55,p.y-2,p.x+size*.55,p.y+2);
+        g.lineStyle(1.4,0x4e5d61,.9);g.lineBetween(p.x-7,p.y-9,p.x+2,p.y+6);g.lineBetween(p.x+2,p.y+6,p.x+13,p.y-1);
+      };
+      // Each room gets a small, seed-stable amount of floor wear.
+      for(const room of this.rooms){
+        const rng=mulberry32((this.layoutSeed^hashString(room.id+'-decals'))>>>0);
+        const count=room.role==='combat'?4:2;
+        for(let i=0;i<count;i++){
+          const u=.18+rng()*.64,v=.18+rng()*.64;
+          const x=room.x+room.w*u,y=room.y+room.h*v;
+          const kind=Math.floor(rng()*3);
+          if(kind===0)oil(x,y,18+rng()*8,8+rng()*4);
+          else if(kind===1)tool(x,y,rng()*Math.PI*2);
+          else damaged(x,y,24+rng()*12);
+        }
+      }
+    }
+
+    // ---------------------------------------------------------------------
+    // SMALL ROOM MACHINES: max 1.5 x 1.5 floor fields, low profile
+    // ---------------------------------------------------------------------
+    weightedVariantOrder(variants) {
+      const remaining=variants.slice();
+      const result=[];
+      while(remaining.length){
+        const total=remaining.reduce((sum,v)=>sum+Math.max(0,v.weight||0),0);
+        if(total<=0){result.push(...remaining);break;}
+        let roll=this.propRng()*total;
+        let chosenIndex=remaining.length-1;
+        for(let i=0;i<remaining.length;i++){
+          roll-=Math.max(0,remaining[i].weight||0);
+          if(roll<0){chosenIndex=i;break;}
+        }
+        result.push(remaining.splice(chosenIndex,1)[0]);
+      }
+      return result;
+    }
+
+    resolveMachineZoneVariant(zone,variant) {
+      const resolved=[];
+      for(const placement of variant.placements){
+        const pool=ROOM_ASSET_POOLS[placement.pool];
+        if(!pool||pool.length===0)return null;
+        const asset={...pool[Math.floor(this.propRng()*pool.length)]};
+        if(asset.w>ROOM_PROP_MAX||asset.h>ROOM_PROP_MAX)return null;
+        const centerX=zone.x+placement.u*zone.w;
+        const centerY=zone.y+placement.v*zone.h;
+        const item={...asset,x:centerX-asset.w/2,y:centerY-asset.h/2,zoneId:zone.id};
+        const pad=ROOM_CONFIG.machineZonePadding;
+        if(
+          item.x<zone.x+pad||item.y<zone.y+pad||
+          item.x+item.w>zone.x+zone.w-pad||item.y+item.h>zone.y+zone.h-pad
+        )return null;
+        const overlapsResolved=resolved.some(other=>
+          item.x<other.x+other.w+pad&&item.x+item.w+pad>other.x&&
+          item.y<other.y+other.h+pad&&item.y+item.h+pad>other.y
+        );
+        const overlapsExisting=this.obstacles.some(other=>
+          item.x<other.x+other.w+pad&&item.x+item.w+pad>other.x&&
+          item.y<other.y+other.h+pad&&item.y+item.h+pad>other.y
+        );
+        if(overlapsResolved||overlapsExisting)return null;
+        resolved.push(item);
+      }
+      return resolved;
+    }
+
+    createRoomMachines() {
+      const g=this.debugGraphics;
+      // Each room owns normalized machine zones. A weighted variant can fill a zone
+      // with one utility machine, a pair of mini-assets, a control cabinet, or nothing.
+      for(const room of this.rooms){
+        const center=this.iso(room.x+room.w/2,room.y+room.h/2);
+        const roleColor=({start:0x58b8e4,workshop:0x55c98b,boss:0xe06b5b,combat:0xe0b342})[room.role]||0xffffff;
+        g.lineStyle(3,roleColor,.8);
+        g.strokeRect(center.x-2,center.y-2,4,4);
+        for(const zone of room.machineZones){
+          const variants=this.weightedVariantOrder(zone.variants);
+          let placed=null;
+          for(const variant of variants){
+            const resolved=this.resolveMachineZoneVariant(zone,variant);
+            if(resolved!==null){
+              zone.selectedVariant=variant.id;
+              placed=resolved;
+              break;
+            }
+          }
+          if(placed){
+            for(const asset of placed){
+              this.createMachine({...asset,category:'room'});
+            }
+          }else{
+            zone.selectedVariant='empty-fallback';
+          }
+        }
+      }
+    }
+
+    drawRoomDebug() {
+      if(!this.debugGraphics)return;
+      const g=this.debugGraphics;
+      g.clear();
+      if(!this.debugVisible){g.setVisible(false);return;}
+      g.setVisible(true);
+      for(const room of this.rooms){
+        for(const zone of room.machineZones){
+          const pts=[
+            this.iso(zone.x,zone.y),this.iso(zone.x+zone.w,zone.y),
+            this.iso(zone.x+zone.w,zone.y+zone.h),this.iso(zone.x,zone.y+zone.h)
+          ];
+          this.addPoly(g,pts,0xe0b342,0.045,0xe0b342,2);
+        }
+        for(const point of room.spawnPoints){
+          const p=this.iso(point.x,point.y);
+          const style={
+            small:{radius:10,color:0x55c98b},
+            medium:{radius:16,color:0xe6b84c},
+            large:{radius:23,color:0xe06b5b}
+          }[point.size];
+          g.fillStyle(style.color,0.18);g.fillCircle(p.x,p.y,style.radius);
+          g.lineStyle(2,style.color,0.95);g.strokeCircle(p.x,p.y,style.radius);
+        }
+      }
+    }
+
+    createOutsideWorkshopProps() {
+      const b=this.machineBay;
+      const props=[
+        {name:'PEDESTAL DRILL',x:b.x+35,y:b.y-330,w:70,h:70,height:68,kind:'drill',category:'outside'},
+        {name:'PEDESTAL GRINDER',x:b.x+245,y:b.y-320,w:72,h:68,height:52,kind:'grinder',category:'outside'},
+        {name:'SMALL BANDSAW',x:b.x+35,y:b.y-120,w:92,h:76,height:54,kind:'machine',category:'outside'}
+      ];
+      for(const p of props)this.createMachine({...p,accent:0xc9a13f});
+    }
+
+    createMachine(o) {
+      const {x,y,w,h,height,name,kind='machine',accent=0x4b91a8,category='room'}=o;
+      const anchor={x:x+w,y:y+h};
+      const p=this.iso(anchor.x,anchor.y);
+      const c=this.add.container(p.x,p.y);
+      const g=this.add.graphics();c.add(g);
+      const local=(wx,wy,z=0)=>{const a=this.iso(wx,wy),b=this.iso(anchor.x,anchor.y);return{x:a.x-b.x,y:a.y-b.y-z};};
+      const poly=(arr,color,alpha=1,line=0x11191d,lw=2)=>this.addPoly(g,arr.map(v=>local(v.x,v.y,v.z||0)),color,alpha,line,lw);
+      const corners=[{x,y,z:0},{x:x+w,y,z:0},{x:x+w,y:y+h,z:0},{x,y:y+h,z:0}];
+      const top=corners.map(v=>({...v,z:height}));
+      const shadow=local(x+w/2,y+h/2,0);g.fillStyle(0x080e11,0.32);g.fillEllipse(shadow.x+3,shadow.y+7,(w+h)*0.48,(w+h)*0.23);
+      // Short plinth and the visible isometric side/front planes.
+      const plinth=corners.map(v=>({...v,z:8}));
+      poly([corners[1],corners[2],plinth[2],plinth[1]],0x151e22,1,0x0c1317,1.5);
+      poly([corners[3],corners[2],plinth[2],plinth[3]],0x202c31,1,0x0c1317,1.5);
+      poly(plinth,0x39464b,1,0x11191d,1.5);
+      const upper=plinth.map(v=>({...v,z:height}));
+      poly([plinth[1],plinth[2],upper[2],upper[1]],0x26343a,1,0x0d1519,2);
+      poly([plinth[3],plinth[2],upper[2],upper[3]],kind==='cabinet'?0x56646a:0x37454b,1,0x0d1519,2);
+      poly(upper,kind==='cabinet'?0x899596:0x66757a,1,0x11191d,2);
+      // Top hatch is aligned with the actual isometric top plane.
+      const hatch=[
+        {x:x+w*0.18,y:y+h*0.18,z:height+1},{x:x+w*0.82,y:y+h*0.18,z:height+1},
+        {x:x+w*0.82,y:y+h*0.52,z:height+1},{x:x+w*0.18,y:y+h*0.52,z:height+1}
+      ];
+      poly(hatch,0x29373d,1,0x1a2429,1);
+      // A sloping control panel on the front plane (not a screen-horizontal overlay).
+      if(kind==='cabinet'||kind==='machine'||kind==='drill'){
+        const px1=x+w*0.27,px2=x+w*0.77,fy=y+h;
+        const zTop=height*0.78,zBottom=Math.max(12,height*0.23);
+        poly([{x:px1,y:fy,z:zTop},{x:px2,y:fy,z:zTop},{x:px2,y:fy,z:zBottom},{x:px1,y:fy,z:zBottom}],0x10191e,1,0x080e11,1.5);
+        poly([{x:px1+5,y:fy,z:zTop-5},{x:px2-5,y:fy,z:zTop-5},{x:px2-5,y:fy,z:zBottom+11},{x:px1+5,y:fy,z:zBottom+11}],0x0c2e40,1,0x52727a,1);
+        for(let i=0;i<3;i++){
+          const t=0.25+i*0.25;const bx=px1+(px2-px1)*t;const q=local(bx,fy,zBottom+5);
+          g.fillStyle(0x12191d,1);g.fillCircle(q.x,q.y,4.2);g.fillStyle(i===0?accent:0x9ba7a6,1);g.fillCircle(q.x,q.y-0.8,2.4);
+        }
+        const a=local(px1+9,fy,zTop-12),b=local(px2-9,fy,zTop-12);
+        g.lineStyle(1.1,accent,0.9);g.lineBetween(a.x,a.y,b.x,b.y);
+      }
+      if(kind==='drill'){
+        const q=local(x+w*0.55,y+h*0.35,height+12);g.fillStyle(0x263238,1);g.fillRoundedRect(q.x-5,q.y-30,10,30,2);
+        g.fillStyle(0x879395,1);g.fillRoundedRect(q.x-2,q.y-27,4,25,1);
+        g.fillStyle(0x202a30,1);g.fillRoundedRect(q.x-17,q.y-34,34,8,2);
+      }
+      if(kind==='grinder'){
+        const q=local(x+w*0.5,y+h*0.35,height+8);g.fillStyle(0x1b252a,1);g.fillCircle(q.x,q.y-10,15);
+        g.fillStyle(0x879395,1);g.fillCircle(q.x,q.y-10,10);g.fillStyle(0x303a40,1);g.fillCircle(q.x,q.y-10,4);
+      }
+      if(kind==='bench'){
+        const q=local(x+w*0.5,y+h*0.35,height+4);g.fillStyle(0x1a2429,1);g.fillRect(q.x-20,q.y-10,40,5);
+        g.lineStyle(2,0x202a30,1);g.lineBetween(q.x-15,q.y-6,q.x-15,q.y+10);g.lineBetween(q.x+15,q.y-6,q.x+15,q.y+10);
+      }
+      const labelPos=local(x+w/2,y+h/2,height+12);
+      const label=this.add.text(labelPos.x,labelPos.y,name,{fontFamily:'Arial',fontSize:'7px',fontStyle:'bold',color:'#d7e1df',stroke:'#172329',strokeThickness:3}).setOrigin(0.5);
+      c.add(label);
+      const entry=this.registerDepth(c,anchor.x,anchor.y,2);
+      // Collision uses the complete world-space footprint, not an inset visual box.
+      this.obstacles.push({x,y,w,h,name,category});
+      this.occluders.push({object:c,entry,x,y,w,h,height,category});
+      return c;
+    }
+
+    // ---------------------------------------------------------------------
+    // EXTERNAL PRODUCTION LINE: conveyor connects machines outside combat rooms
+    // ---------------------------------------------------------------------
+    createExternalProductionLine() {
+      const b=this.machineBay;
+      const trim={x:b.x+60,y:b.y+100,w:185,h:155};
+      const melt={x:b.x+440,y:trim.y+trim.h/2-145/2,w:170,h:145};
+      this.createLargeMachine({name:'TRIM PRESS UNIT',...trim,height:112,accent:0xb88a35});
+      this.createLargeMachine({name:'MELT TRANSFER STATION',...melt,height:105,accent:0xc85b2a});
+      this.createConveyor({x1:trim.x+trim.w,y1:trim.y+trim.h/2,x2:melt.x,y2:melt.y+melt.h/2,width:54});
+    }
+
+    createLargeMachine(o) {
+      const {x,y,w,h,height,name,accent}=o;
+      const bay=this.machineBay;
+      const margin=28;
+      if(x<bay.x+margin||y<bay.y+margin||x+w>bay.x+bay.w-margin||y+h>bay.y+bay.h-margin){
+        throw new Error(`${name} extends beyond the yellow machine-bay railing.`);
+      }
+      const anchor={x:x+w,y:y+h},screen=this.iso(anchor.x,anchor.y);
+      const c=this.add.container(screen.x,screen.y),g=this.add.graphics();c.add(g);
+      const local=(wx,wy,z=0)=>{const a=this.iso(wx,wy),b=this.iso(anchor.x,anchor.y);return{x:a.x-b.x,y:a.y-b.y-z};};
+      const poly=(pts,color,alpha=1,line=0x10181c,lw=2)=>this.addPoly(g,pts.map(v=>local(v.x,v.y,v.z||0)),color,alpha,line,lw);
+      const base=[{x,y,z:0},{x:x+w,y,z:0},{x:x+w,y:y+h,z:0},{x,y:y+h,z:0}];
+      const raised=base.map(v=>({...v,z:height}));
+      const sh=local(x+w/2,y+h/2);g.fillStyle(0x080e11,0.38);g.fillEllipse(sh.x,sh.y+10,(w+h)*0.53,(w+h)*0.25);
+      poly([base[1],base[2],{...base[2],z:16},{...base[1],z:16}],0x182226,1,0x0b1216,2);
+      poly([base[3],base[2],{...base[2],z:16},{...base[3],z:16}],0x202b30,1,0x0b1216,2);
+      const bottom=base.map(v=>({...v,z:16})),top=bottom.map(v=>({...v,z:height}));
+      poly([bottom[1],bottom[2],top[2],top[1]],0x202c32,1,0x0b1216,3);
+      poly([bottom[3],bottom[2],top[2],top[3]],0x3e4c52,1,0x0b1216,3);
+      poly(top,0x657277,1,0x10181c,3);
+      // Large housing details remain inside the fenced machine bay.
+      const hatch=[{x:x+w*.18,y:y+h*.2,z:height+2},{x:x+w*.82,y:y+h*.2,z:height+2},{x:x+w*.82,y:y+h*.55,z:height+2},{x:x+w*.18,y:y+h*.55,z:height+2}];
+      poly(hatch,0x303c42,1,0x171f24,2);
+      for(let i=0;i<5;i++){
+        const yy=y+h*.24+i*h*.055;const a=local(x+w,yy,height*.5),b=local(x+w,yy+15,height*.5);
+        g.lineStyle(2,0x11191d,0.9);g.lineBetween(a.x,a.y,b.x,b.y);
+      }
+      // A warning stripe follows the isometric front plane.
+      const p1=local(x+w*.12,y+h,height*.17),p2=local(x+w*.88,y+h,height*.17);
+      g.lineStyle(5,0xe1b342,0.95);g.lineBetween(p1.x,p1.y,p2.x,p2.y);
+      const title=local(x+w/2,y+h/2,height+20);
+      const label=this.add.text(title.x,title.y,name,{fontFamily:'Arial',fontSize:'8px',fontStyle:'bold',color:'#e3e8e4',stroke:'#172329',strokeThickness:4}).setOrigin(0.5);c.add(label);
+      this.registerDepth(c,anchor.x,anchor.y,3);
+      this.obstacles.push({x,y,w,h,name,category:'machineBay'});
+      return c;
+    }
+
+    createConveyor(o) {
+      const {x1,y1,x2,y2,width}=o;
+      const dx=x2-x1,dy=y2-y1,len=Math.hypot(dx,dy)||1,nx=-dy/len,ny=dx/len,half=width/2;
+      const corners=[
+        {x:x1+nx*half,y:y1+ny*half},{x:x2+nx*half,y:y2+ny*half},
+        {x:x2-nx*half,y:y2-ny*half},{x:x1-nx*half,y:y1-ny*half}
+      ];
+      const anchor=corners.reduce((best,p)=>p.x+p.y>best.x+best.y?p:best,corners[0]);
+      const ap=this.iso(anchor.x,anchor.y),c=this.add.container(ap.x,ap.y),g=this.add.graphics();c.add(g);
+      const local=(p,z=0)=>{const q=this.iso(p.x,p.y);return{x:q.x-ap.x,y:q.y-ap.y-z};};
+      const top=corners.map(p=>local(p,16)),base=corners.map(p=>local(p,0));
+      this.addPoly(g,[base[0],base[1],top[1],top[0]],0x182226,1,0x0c1317,1.5);
+      this.addPoly(g,[base[2],base[3],top[3],top[2]],0x182226,1,0x0c1317,1.5);
+      this.addPoly(g,top,0x5b696e,1,0x11191d,2);
+      g.lineStyle(5,0x202a2f,1);g.lineBetween(top[0].x,top[0].y,top[1].x,top[1].y);g.lineBetween(top[2].x,top[2].y,top[3].x,top[3].y);
+      const rollerCount=8;
+      for(let i=1;i<rollerCount;i++){
+        const t=i/rollerCount,center={x:x1+dx*t,y:y1+dy*t};
+        const a=local({x:center.x+nx*half*.8,y:center.y+ny*half*.8},19),b=local({x:center.x-nx*half*.8,y:center.y-ny*half*.8},19);
+        g.lineStyle(2.5,0x202a2e,1);g.lineBetween(a.x,a.y,b.x,b.y);g.lineStyle(1,0xb4bfbd,.7);g.lineBetween(a.x,a.y-1,b.x,b.y-1);
+      }
+      this.registerDepth(c,anchor.x,anchor.y,4);
+      // Conveyors are physical infrastructure: VISO cannot walk through them.
+      // This test layout uses an axis-aligned belt, so its world-space AABB is exact.
+      const minX=Math.min(...corners.map(p=>p.x)),maxX=Math.max(...corners.map(p=>p.x));
+      const minY=Math.min(...corners.map(p=>p.y)),maxY=Math.max(...corners.map(p=>p.y));
+      this.obstacles.push({x:minX,y:minY,w:maxX-minX,h:maxY-minY,name:'CONVEYOR',category:'infrastructure'});
+      return c;
+    }
+
+    // ---------------------------------------------------------------------
+    // ENTRY SAFE ZONES AND ROOM GATES
+    // ---------------------------------------------------------------------
+    openingSegment(room,opening) {
+      const side=opening.side,c=opening.center,w=opening.width;
+      if(side==='north')return {a:{x:c-w/2,y:room.y},b:{x:c+w/2,y:room.y}};
+      if(side==='south')return {a:{x:c-w/2,y:room.y+room.h},b:{x:c+w/2,y:room.y+room.h}};
+      if(side==='west')return {a:{x:room.x,y:c-w/2},b:{x:room.x,y:c+w/2}};
+      return {a:{x:room.x+room.w,y:c-w/2},b:{x:room.x+room.w,y:c+w/2}};
+    }
+
+    // Safe spawn areas are logical only. They are intentionally not drawn.
+
+    drawGates() {
+      // Gates are drawn separately every frame so they can open after an encounter.
+      this.gateGraphics.clear();
+      for(const room of this.rooms){
+        if(room.state!=='active')continue;
+        for(const opening of room.openings){
+          const seg=this.openingSegment(room,opening),a=this.iso(seg.a.x,seg.a.y),b=this.iso(seg.b.x,seg.b.y);
+          this.gateGraphics.lineStyle(11,0x141d21,1);this.gateGraphics.lineBetween(a.x,a.y-7,b.x,b.y-7);
+          this.gateGraphics.lineStyle(6,0xe5b63f,1);this.gateGraphics.lineBetween(a.x,a.y-8,b.x,b.y-8);
+          this.gateGraphics.lineStyle(2,0xffdf7c,.9);this.gateGraphics.lineBetween(a.x,a.y-10,b.x,b.y-10);
+          for(let i=0;i<=4;i++){
+            const t=i/4,px=Phaser.Math.Linear(a.x,b.x,t),py=Phaser.Math.Linear(a.y,b.y,t);
+            this.gateGraphics.fillStyle(0x171f23,1);this.gateGraphics.fillCircle(px,py-8,3);
+          }
+        }
+      }
+    }
+
+    // ---------------------------------------------------------------------
+    // DEPTH-SORTED ACTORS AND PROPS
+    // ---------------------------------------------------------------------
+    registerDepth(object,x,y,bias=0) {
+      const entry={object,x,y,bias};this.depthEntries.push(entry);this.setEntryDepth(entry);return entry;
+    }
+    setEntryDepth(entry) {
+      const p=this.iso(entry.x,entry.y);
+      entry.object.setDepth(DEPTH_BASE+Math.round(p.y*DEPTH_SCALE)+entry.bias);
+    }
+    updateDepth(entry,x,y) {
+      entry.x=x;entry.y=y;const p=this.iso(x,y);entry.object.setPosition(p.x,p.y);this.setEntryDepth(entry);
+    }
+    sortDepth(){for(const e of this.depthEntries)this.setEntryDepth(e);}
+
+    createViso() {
+      const c=this.add.container(0,0),body=this.add.container(0,0);c.add(body);
+      const g=this.add.graphics();body.add(g);
+      g.fillStyle(0x0a1114,.42);g.fillEllipse(0,3,68,21);
+      for(const x of [-16,16]){
+        g.fillStyle(0x0c1317,1);g.fillRoundedRect(x-11,-9,22,22,7);
+        g.fillStyle(0x39474d,1);g.fillRoundedRect(x-8,-7,16,17,5);
+        g.lineStyle(1.4,0x8b9798,.8);g.strokeRoundedRect(x-8,-7,16,17,5);
+        for(const y of [-3,3]){g.fillStyle(0x798689,1);g.fillCircle(x,y,2);}
+      }
+      g.fillStyle(0x303c42,1);g.fillCircle(-25,-39,7);g.fillCircle(25,-39,7);
+      g.fillStyle(0x8b9899,1);g.fillCircle(-25,-39,4);g.fillCircle(25,-39,4);
+      g.lineStyle(7,0x15191d,1);g.lineBetween(-25,-38,-34,-25);g.lineBetween(-34,-25,-37,-5);g.lineBetween(25,-38,34,-25);g.lineBetween(34,-25,37,-5);
+      g.lineStyle(4,0x713b9b,1);g.lineBetween(-25,-38,-34,-25);g.lineBetween(-34,-25,-37,-5);g.lineBetween(25,-38,34,-25);g.lineBetween(34,-25,37,-5);
+      g.fillStyle(0x303b40,1);g.fillRoundedRect(-27,-58,54,61,8);g.fillStyle(0xf0f2ed,1);g.fillRoundedRect(-24,-56,48,56,6);
+      g.lineStyle(2,0xaab5b1,1);g.strokeRoundedRect(-24,-56,48,56,6);
+      g.fillStyle(0x227eae,1);g.fillCircle(-15,-36,3.8);g.fillStyle(0x20282c,1);g.fillCircle(-3,-36,3.4);g.fillCircle(8,-36,3.4);g.fillStyle(0xc32f29,1);g.fillCircle(17,-36,4.2);
+      g.fillStyle(0x242d31,1);g.fillRoundedRect(-5,-25,10,9,2);g.fillStyle(0xc12d27,1);g.fillRect(-3,-23,6,3);
+      const mzt=this.add.text(0,-7,'MZT',{fontFamily:'Arial',fontSize:'8px',fontStyle:'bold',color:'#12649c'}).setOrigin(.5);body.add(mzt);
+      g.fillStyle(0x303c42,1);g.fillRoundedRect(-31,-112,62,54,9);g.fillStyle(0xf1f3ef,1);g.fillRoundedRect(-28,-110,56,49,7);g.lineStyle(2,0xaab5b1,1);g.strokeRoundedRect(-28,-110,56,49,7);
+      const logo=this.add.text(0,-102,'ROBAMAT',{fontFamily:'Arial',fontSize:'6px',fontStyle:'bold italic',color:'#164e78'}).setOrigin(.5);body.add(logo);
+      g.fillStyle(0x11191d,1);g.fillRoundedRect(-22,-94,44,27,4);g.fillStyle(0x102c3b,1);g.fillRoundedRect(-19,-91,38,21,2);
+      g.fillStyle(0x071923,1);g.fillEllipse(-8,-81,8,5);g.fillEllipse(8,-81,8,5);g.fillStyle(0x82ddd5,1);g.fillEllipse(-8,-81,6,3.5);g.fillEllipse(8,-81,6,3.5);
+      g.fillStyle(0x15313e,1);g.fillCircle(-8,-81,1.8);g.fillCircle(8,-81,1.8);g.fillStyle(0xe4ffff,1);g.fillCircle(-9,-82,.7);g.fillCircle(7,-82,.7);
+      g.lineStyle(1.2,0x69c3c4,1);g.lineBetween(-3,-74,-1,-73);g.lineBetween(-1,-73,3,-74);g.fillStyle(0x1d282c,1);g.fillRoundedRect(-5,-121,10,7,2);g.fillStyle(0x36d477,.22);g.fillCircle(0,-125,7);g.fillStyle(0x36d477,1);g.fillCircle(0,-125,3.7);
+      body.setScale(.88);return c;
+    }
+
+    createEnemy(room,x,y,index,spawnSize='small',definition=ENEMY_CATALOG[0]) {
+      const palette=definition.palette;
+      const c=this.add.container(0,0),g=this.add.graphics();c.add(g);
+      g.fillStyle(palette.shadow,.4);g.fillEllipse(0,3,58,18);
+      g.fillStyle(palette.outline,1);g.fillEllipse(0,-7,52,36);
+      g.fillStyle(palette.body,1);g.fillEllipse(0,-8,46,30);
+      g.fillStyle(palette.shade,1);g.fillEllipse(-12,-7,18,17);g.fillEllipse(12,-7,18,17);
+      g.lineStyle(2,palette.glow,.95);g.lineBetween(-15,-14,-8,-7);g.lineBetween(-8,-7,-12,1);g.lineBetween(14,-14,8,-7);g.lineBetween(8,-7,12,1);
+      g.fillStyle(0x252326,1);g.fillEllipse(-9,-7,9,7);g.fillEllipse(9,-7,9,7);
+      g.fillStyle(palette.eye,1);g.fillEllipse(-9,-7,6,4);g.fillEllipse(9,-7,6,4);
+      g.fillStyle(0x101719,1);g.fillEllipse(0,6,14,9);
+      const hpBack=this.add.rectangle(0,-34,36,5,0x172329).setOrigin(.5);
+      const hpFill=this.add.rectangle(-18,-34,34,3,0xe45f50).setOrigin(0,.5);
+      const nameTag=this.add.text(0,-47,definition.shortLabel,{
+        fontFamily:'Arial',fontSize:'7px',fontStyle:'bold',color:'#f4e8cf',
+        stroke:'#172329',strokeThickness:3
+      }).setOrigin(.5);
+      c.add([hpBack,hpFill,nameTag]);
+      const scale=definition.visualScale||1;
+      c.setScale(scale);
+      const enemy={
+        roomId:room.id,type:definition.id,typeLabel:definition.label,
+        x,y,hp:definition.hp,maxHp:definition.hp,speed:definition.speed,
+        alive:true,view:c,hpFill,entry:null,attackCooldown:0,spawnSize,
+        threatCost:definition.threatCost,collisionRadius:definition.collisionRadius||22,
+        visualScale:scale,definitionId:definition.id
+      };
+      enemy.entry=this.registerDepth(c,x,y,15);
+      this.enemies.push(enemy);room.enemies.push(enemy);return enemy;
+    }
+
+    getRoomDoorPoints(room) {
+      return room.openings.map(o=>{
+        if(o.side==='north')return{x:o.center,y:room.y};
+        if(o.side==='south')return{x:o.center,y:room.y+room.h};
+        if(o.side==='west')return{x:room.x,y:o.center};
+        return{x:room.x+room.w,y:o.center};
+      });
+    }
+
+    getCurrentThreatBudget() {
+      return Math.min(
+        ENCOUNTER_CONFIG.maxThreat,
+        ENCOUNTER_CONFIG.baseThreat +
+          this.completedCombatRooms*ENCOUNTER_CONFIG.threatPerClearedRoom
+      );
+    }
+
+    getSpawnSizeRank(size) {
+      return ({small:1,medium:2,large:3})[size]||0;
+    }
+
+    isSpawnPointSuitable(room,point,definition,playerAtEntry,selected) {
+      if(this.getSpawnSizeRank(point.size)<this.getSpawnSizeRank(definition.spawnSize))return false;
+
+      const safeFromPlayer=Math.hypot(point.x-playerAtEntry.x,point.y-playerAtEntry.y)>=room.safeRadius;
+      if(!safeFromPlayer)return false;
+
+      const safeFromDoors=this.getRoomDoorPoints(room).every(door=>
+        Math.hypot(point.x-door.x,point.y-door.y)>=room.safeRadius
+      );
+      if(!safeFromDoors)return false;
+
+      const clearance=({small:38,medium:58,large:82})[definition.spawnSize]||38;
+      const clearOfMachines=!this.obstacles.some(o=>{
+        const cx=clamp(point.x,o.x,o.x+o.w);
+        const cy=clamp(point.y,o.y,o.y+o.h);
+        return Math.hypot(point.x-cx,point.y-cy)<clearance;
+      });
+      if(!clearOfMachines)return false;
+
+      // Keep spawned enemies from overlapping each other, with larger types
+      // requiring proportionally more space.
+      const minSpacing=({small:54,medium:78,large:112})[definition.spawnSize]||54;
+      const clearOfOtherEnemies=selected.every(entry=>
+        Math.hypot(point.x-entry.point.x,point.y-entry.point.y)>=
+          Math.max(minSpacing,entry.minSpacing)+ENCOUNTER_CONFIG.minimumEnemySpacing
+      );
+      return clearOfOtherEnemies;
+    }
+
+    getEnemySpawnWeight(definition) {
+      const base=definition.weight??1;
+      const decay=definition.weightDecayPerRoom??1;
+      const minimum=definition.minimumWeight??0;
+      const dynamic=base*Math.pow(decay,this.completedCombatRooms);
+      return Math.max(minimum,dynamic);
+    }
+
+    generateEncounterPlan(room,playerAtEntry) {
+      const budget=this.getCurrentThreatBudget();
+      const minimumSpend=Math.ceil(budget*ENCOUNTER_CONFIG.minimumBudgetRatio);
+      const unlocked=ENEMY_CATALOG.filter(definition=>
+        this.completedCombatRooms>=definition.unlockAt
+      );
+      const seed=(this.layoutSeed ^ hashString(String(room.id)) ^
+        Math.imul(this.completedCombatRooms+1,0x9E3779B1))>>>0;
+      const rng=mulberry32(seed);
+
+      const shuffle=items=>{
+        const result=items.slice();
+        for(let i=result.length-1;i>0;i--){
+          const j=Math.floor(rng()*(i+1));
+          [result[i],result[j]]=[result[j],result[i]];
+        }
+        return result;
+      };
+
+      for(let attempt=0;attempt<ENCOUNTER_CONFIG.generationAttempts;attempt++){
+        const freePoints=shuffle(room.spawnPoints);
+        const selected=[];
+        const counts={};
+        let spent=0;
+
+        while(
+          selected.length<ENCOUNTER_CONFIG.maxEnemiesPerRoom &&
+          spent<budget
+        ){
+          const choices=[];
+          for(const point of freePoints){
+            for(const definition of unlocked){
+              const count=counts[definition.id]||0;
+              if(count>=definition.maxPerRoom)continue;
+              if(definition.threatCost>budget-spent)continue;
+              if(!this.isSpawnPointSuitable(room,point,definition,playerAtEntry,selected))continue;
+              choices.push({point,definition,weight:this.getEnemySpawnWeight(definition)});
+            }
+          }
+          if(!choices.length)break;
+
+          const totalWeight=choices.reduce((sum,choice)=>sum+choice.weight,0);
+          let roll=rng()*totalWeight;
+          let chosen=choices[choices.length-1];
+          for(const choice of choices){
+            roll-=choice.weight;
+            if(roll<=0){chosen=choice;break;}
+          }
+
+          const pointIndex=freePoints.indexOf(chosen.point);
+          if(pointIndex>=0)freePoints.splice(pointIndex,1);
+          const spacing=({small:54,medium:78,large:112})[chosen.definition.spawnSize]||54;
+          selected.push({
+            point:chosen.point,
+            definition:chosen.definition,
+            minSpacing:spacing
+          });
+          counts[chosen.definition.id]=(counts[chosen.definition.id]||0)+1;
+          spent+=chosen.definition.threatCost;
+
+          if(
+            spent>=minimumSpend &&
+            (spent>=budget || rng()<ENCOUNTER_CONFIG.stopChanceAfterMinimum)
+          )break;
+        }
+
+        if(spent>=minimumSpend){
+          return {
+            seed,budget,minimumSpend,spent,
+            completedRoomsAtGeneration:this.completedCombatRooms,
+            enemies:selected.map(entry=>({
+              pointId:entry.point.id,
+              x:entry.point.x,y:entry.point.y,
+              spawnSize:entry.point.size,
+              enemyType:entry.definition.id,
+              threatCost:entry.definition.threatCost
+            })),
+            selected
+          };
+        }
+      }
+
+      return null;
+    }
+
+    spawnRoomEnemies(room) {
+      room.enemies=[];
+      const playerAtEntry={x:this.player.x,y:this.player.y};
+      const plan=this.generateEncounterPlan(room,playerAtEntry);
+
+      if(!plan){
+        room.encounterGenerationFailed=true;
+        room.state='invalid';
+        console.error(
+          `Encounter generation failed for room ${room.id}. `+
+          `Could not satisfy ${Math.ceil(this.getCurrentThreatBudget()*ENCOUNTER_CONFIG.minimumBudgetRatio)} `+
+          `minimum Threat Points with its valid spawn sockets.`
+        );
+        this.showMessage('ENCOUNTER SETUP INVALID');
+        this.drawGates();this.refreshHud();
+        return;
+      }
+
+      room.encounter={
+        seed:plan.seed,
+        budget:plan.budget,
+        minimumSpend:plan.minimumSpend,
+        spent:plan.spent,
+        completedRoomsAtGeneration:plan.completedRoomsAtGeneration,
+        enemies:plan.enemies
+      };
+
+      for(let i=0;i<plan.selected.length;i++){
+        const entry=plan.selected[i];
+        this.createEnemy(
+          room,entry.point.x,entry.point.y,i,
+          entry.point.size,entry.definition
+        );
+      }
+
+      room.state=room.enemies.length?'active':'cleared';
+      if(room.state==='active'){
+        this.showMessage(`ENCOUNTER STARTED  /  ${room.enemies.length} ENEMIES  /  ${plan.spent} THREAT`);
+      }else{
+        this.showMessage('NO VALID SPAWN POSITIONS');
+      }
+      this.drawGates();this.refreshHud();
+    }
+
+    checkRoomEntry() {
+      const room=this.rooms.find(r=>pointInRect(this.player.x,this.player.y,r));
+      if(room){
+        if(room.role==='combat'&&room.state==='unvisited'&&!room.encounterGenerationFailed){
+          const inset=ROOM_CONFIG.entryTriggerInset;
+          const trigger={x:room.x+inset,y:room.y+inset,w:room.w-inset*2,h:room.h-inset*2};
+          if(pointInRect(this.player.x,this.player.y,trigger))this.spawnRoomEnemies(room);
+        }else if(room.role!=='combat'&&!room.entered){
+          room.entered=true;
+          if(room.role==='workshop'){
+            this.showMessage('WORKSHOP / INTERACTION PLACEHOLDER');
+          }else if(room.role==='boss'){
+            this.showMessage('BOSS ROOM / BOSS ENCOUNTER PLACEHOLDER');
+          }
+        }
+      }
+      this.currentRoom=room||null;
+    }
+
+    clearRoom(room) {
+      if(room.state!=='active')return;
+      room.state='cleared';
+      this.completedCombatRooms++;
+      this.encounterHistory.push({
+        roomId:room.id,
+        threatBudget:room.encounter?.budget??0,
+        threatSpent:room.encounter?.spent??0,
+        completedAt:this.completedCombatRooms
+      });
+      this.drawGates();
+      this.showMessage(`ROOM CLEARED  /  ${this.completedCombatRooms} COMPLETED`);
+      this.refreshHud();
+    }
+
+    // ---------------------------------------------------------------------
+    // COLLISION: exact footprints, railing segments, closed encounter gates
+    // ---------------------------------------------------------------------
+    circleHitsRect(x,y,r,o) {
+      const cx=clamp(x,o.x,o.x+o.w),cy=clamp(y,o.y,o.y+o.h);
+      return Math.hypot(x-cx,y-cy)<r;
+    }
+
+    activeGateSegments() {
+      const gates=[];
+      for(const room of this.rooms)if(room.state==='active'){
+        for(const opening of room.openings)gates.push(this.openingSegment(room,opening));
+      }
+      return gates;
+    }
+
+    isBlocked(x,y,r=this.player.radius) {
+      if(x<YARD.x+r||y<YARD.y+r||x>YARD.x+YARD.w-r||y>YARD.y+YARD.h-r)return true;
+      for(const o of this.obstacles)if(this.circleHitsRect(x,y,r,o))return true;
+      for(const seg of this.railSegments){
+        if(distancePointToSegment(x,y,seg.a.x,seg.a.y,seg.b.x,seg.b.y)<r+7)return true;
+      }
+      for(const seg of this.activeGateSegments()){
+        if(distancePointToSegment(x,y,seg.a.x,seg.a.y,seg.b.x,seg.b.y)<r+8)return true;
+      }
+      return false;
+    }
+
+    // ---------------------------------------------------------------------
+    // COMBAT TEST HARNESS: enemies appear on entry; SPACE / touch attack clears
+    // ---------------------------------------------------------------------
+    performTestAttack() {
+      if(this.attackCooldown>0)return;
+      this.attackCooldown=.36;
+      let best=null,bestDist=145;
+      for(const e of this.enemies){
+        if(!e.alive)continue;
+        const d=Math.hypot(e.x-this.player.x,e.y-this.player.y);
+        if(d<bestDist){best=e;bestDist=d;}
+      }
+      if(!best){this.showMessage('NO TEST TARGET IN RANGE');return;}
+      best.hp=Math.max(0,best.hp-20);
+      const ratio=best.hp/best.maxHp;
+      best.hpFill.width=34*ratio;
+      this.showFloatingText(best.x,best.y,`-${20}`,'#f1d4a0');
+      if(best.hp<=0){
+        best.alive=false;best.view.destroy();
+        const room=this.rooms.find(r=>r.id===best.roomId);
+        if(room){room.enemies=room.enemies.filter(e=>e!==best);if(room.enemies.length===0)this.clearRoom(room);}
+        this.enemies=this.enemies.filter(e=>e!==best);
+      }
+      this.refreshHud();
+    }
+
+    updateEnemies(dt) {
+      for(const e of this.enemies){
+        if(!e.alive)continue;
+        const dx=this.player.x-e.x,dy=this.player.y-e.y,d=Math.hypot(dx,dy)||1;
+        const stopDistance=(e.collisionRadius||22)+this.player.radius+4;
+        if(d>stopDistance){
+          const step=Math.min(e.speed*dt,d-stopDistance),nx=e.x+dx/d*step,ny=e.y+dy/d*step;
+          if(!this.isBlocked(nx,e.y,e.collisionRadius||13))e.x=nx;
+          if(!this.isBlocked(e.x,ny,e.collisionRadius||13))e.y=ny;
+        }
+        this.updateDepth(e.entry,e.x,e.y);
+        const pulse=1+Math.sin(this.time.now/160+e.x*.01)*.025;
+        const scale=e.visualScale||1;e.view.setScale(scale*pulse,scale);
+      }
+    }
+
+    // ---------------------------------------------------------------------
+    // OCCLUSION SAFEGUARD: compact props fade when they would hide VISO
+    // ---------------------------------------------------------------------
+    updateOcclusion() {
+      const pp=this.iso(this.player.x,this.player.y);
+      const playerRect={left:pp.x-28,right:pp.x+28,top:pp.y-112,bottom:pp.y+12};
+      const playerDepth=DEPTH_BASE+Math.round(pp.y*DEPTH_SCALE)+18;
+      for(const o of this.occluders){
+        const corners=[this.iso(o.x,o.y),this.iso(o.x+o.w,o.y),this.iso(o.x+o.w,o.y+o.h),this.iso(o.x,o.y+o.h)];
+        const left=Math.min(...corners.map(p=>p.x))-5,right=Math.max(...corners.map(p=>p.x))+5;
+        const top=Math.min(...corners.map(p=>p.y))-o.height,bottom=Math.max(...corners.map(p=>p.y))+5;
+        const overlaps=playerRect.right>left&&playerRect.left<right&&playerRect.bottom>top&&playerRect.top<bottom;
+        const propDepth=DEPTH_BASE+Math.round(this.iso(o.entry.x,o.entry.y).y*DEPTH_SCALE)+o.entry.bias;
+        o.object.setAlpha(overlaps&&propDepth>playerDepth?0.34:1);
+      }
+    }
+
+    // ---------------------------------------------------------------------
+    // UI
+    // ---------------------------------------------------------------------
+    createHud() {
+      this.hud=this.add.container(0,0).setScrollFactor(0).setDepth(200000);
+      const title=this.add.text(14,10,'ROBAROGUE  /  PROCEDURAL DUNGEON GENERATOR 0.16.1',{
+        fontFamily:'Arial',fontSize:'13px',fontStyle:'bold',color:'#dce7e5',stroke:'#17212b',strokeThickness:4
+      });
+      const help=this.add.text(14,31,'WASD / ARROWS: MOVE    SPACE: TEST ATTACK    F1: DEBUG    R: SAME SEED    N: NEW SEED    1/2/3: FLOOR PROFILE',{
+        fontFamily:'Arial',fontSize:'9px',color:'#b1c0c0',stroke:'#17212b',strokeThickness:3
+      });
+      this.areaText=this.add.text(14,49,'AREA: START ROOM',{
+        fontFamily:'Arial',fontSize:'10px',fontStyle:'bold',color:'#f0d48b',stroke:'#17212b',strokeThickness:3
+      });
+      this.encounterText=this.add.text(14,66,'ROOM STATE: —',{
+        fontFamily:'Arial',fontSize:'9px',color:'#8ed8ca',stroke:'#17212b',strokeThickness:3
+      });
+      this.templateText=this.add.text(14,82,'',{
+        fontFamily:'Arial',fontSize:'8px',color:'#9aadae',stroke:'#17212b',strokeThickness:3
+      });
+      this.hud.add([title,help,this.areaText,this.encounterText,this.templateText]);
+      this.message=this.add.text(this.scale.width/2,100,'',{
+        fontFamily:'Arial',fontSize:'15px',fontStyle:'bold',color:'#ffe5a0',stroke:'#172329',strokeThickness:4,
+        backgroundColor:'#172329',padding:{x:8,y:5}
+      }).setOrigin(.5).setScrollFactor(0).setDepth(210000);
+      this.hud.add(this.message);
+    }
+
+    createTouchControls() {
+      this.touchUI=this.add.container(0,0).setScrollFactor(0).setDepth(220000);
+      this.joyBase=this.add.circle(0,0,39,0x0b141a,.48).setStrokeStyle(3,0xffffff,.3);
+      this.joyKnob=this.add.circle(0,0,17,0xc9e0dc,.68).setStrokeStyle(2,0xffffff,.5);
+      this.attackButton=this.add.circle(0,0,34,0x75469b,.92).setStrokeStyle(3,0xd9b9f4,.95).setInteractive();
+      this.attackLabel=this.add.text(0,0,'HIT',{fontSize:'10px',fontStyle:'bold',color:'#ffffff'}).setOrigin(.5);
+      this.attackButton.on('pointerdown',()=>this.performTestAttack());
+      this.touchUI.add([this.joyBase,this.joyKnob,this.attackButton,this.attackLabel]);
+      this.placeTouchControls();
+      this.input.on('pointerdown',p=>{
+        if(!this.joystick.active&&p.x<this.scale.width*.48&&p.y>this.scale.height*.4){
+          this.joystick.active=true;this.joystick.pointerId=p.id;
+          this.joyBase.setPosition(p.x,p.y);this.joyKnob.setPosition(p.x,p.y);this.updateJoystick(p);
+        }
+      });
+      this.input.on('pointermove',p=>{if(this.joystick.active&&p.id===this.joystick.pointerId)this.updateJoystick(p);});
+      const release=p=>{
+        if(this.joystick.active&&p.id===this.joystick.pointerId){
+          this.joystick.active=false;this.joystick.dx=0;this.joystick.dy=0;
+          this.joyBase.setPosition(this.joystick.homeX,this.joystick.homeY);this.joyKnob.setPosition(this.joystick.homeX,this.joystick.homeY);
+        }
+      };
+      this.input.on('pointerup',release);this.input.on('pointerupoutside',release);
+    }
+
+    placeTouchControls() {
+      if(!this.joyBase)return;
+      const coarse=window.matchMedia('(pointer: coarse)').matches,w=this.scale.width,h=this.scale.height;
+      this.joystick.homeX=coarse?68:90;this.joystick.homeY=h-(coarse?66:76);
+      if(!this.joystick.active){this.joyBase.setPosition(this.joystick.homeX,this.joystick.homeY);this.joyKnob.setPosition(this.joystick.homeX,this.joystick.homeY);}
+      this.attackButton.setPosition(w-(coarse?68:82),h-(coarse?68:82));this.attackLabel.setPosition(this.attackButton.x,this.attackButton.y);
+    }
+
+    updateJoystick(pointer) {
+      const dx=pointer.x-this.joyBase.x,dy=pointer.y-this.joyBase.y,len=Math.hypot(dx,dy),dead=9,max=31;
+      if(len<dead){this.joystick.dx=0;this.joystick.dy=0;this.joyKnob.setPosition(this.joyBase.x,this.joyBase.y);return;}
+      const strength=clamp((len-dead)/(max-dead),0,1);this.joystick.dx=dx/len*strength;this.joystick.dy=dy/len*strength;
+      const visual=Math.min(len,max);this.joyKnob.setPosition(this.joyBase.x+dx/len*visual,this.joyBase.y+dy/len*visual);
+    }
+
+    refreshHud() {
+      const room=this.currentRoom||this.rooms.find(r=>pointInRect(this.player.x,this.player.y,r));
+      const roleLabel=room?({start:'START ROOM',workshop:'WORKSHOP',boss:'BOSS ROOM',combat:'COMBAT ROOM'})[room.role]:'FACTORY FLOOR / CONNECTOR';
+      this.areaText.setText(`AREA: ${roleLabel}${room&&room.role==='combat'?' / '+room.templateLabel:''}`);
+      if(room&&room.encounter){
+        this.encounterText.setText(
+          `ROOM: ${room.state.toUpperCase()}  |  ENEMIES: ${room.enemies.length}  |  THREAT: ${room.encounter.spent}/${room.encounter.budget}  |  CLEARED: ${this.completedCombatRooms}`
+        );
+      }else{
+        this.encounterText.setText(
+          `COMBAT ROOMS: ${this.completedCombatRooms}/${this.generatedCombatRoomCount}  |  NEXT THREAT: ${this.getCurrentThreatBudget()}`
+        );
+      }
+      if(this.templateText&&this.layoutStats){
+        this.templateText.setText(
+          `FLOOR: ${this.profile.label}  |  ROOMS: ${this.layoutStats.totalRooms}  |  CORRIDORS: ${this.layoutStats.corridorCount}  |  LOOPS: ${this.layoutStats.loopCount}  |  SEED: ${this.layoutSeed.toString(16).toUpperCase()}`
+        );
+      }
+    }
+
+    showMessage(text) {
+      if(!this.message)return;
+      this.message.setText(text).setPosition(this.scale.width/2,96).setAlpha(1).setVisible(true);
+      this.messageTimer=2.2;
+    }
+
+    showFloatingText(x,y,text,color='#fff0c8') {
+      const p=this.iso(x,y);
+      const t=this.add.text(p.x,p.y-54,text,{fontFamily:'Arial',fontSize:'16px',fontStyle:'bold',color,stroke:'#172329',strokeThickness:4}).setOrigin(.5).setDepth(250000);
+      this.tweens.add({targets:t,y:t.y-28,alpha:0,duration:620,onComplete:()=>t.destroy()});
+    }
+
+    // ---------------------------------------------------------------------
+    // FRAME UPDATE
+    // ---------------------------------------------------------------------
+    update(_time,delta) {
+      const dt=Math.min(delta/1000,.04);
+      this.attackCooldown=Math.max(0,this.attackCooldown-dt);
+      if(Phaser.Input.Keyboard.JustDown(this.keys.SPACE))this.performTestAttack();
+      if(this.keys.F1&&Phaser.Input.Keyboard.JustDown(this.keys.F1)){this.debugVisible=!this.debugVisible;this.drawRoomDebug();}
+      if(Phaser.Input.Keyboard.JustDown(this.keys.R))this.restartLayout(this.layoutSeed,this.floorProfileId);
+      if(Phaser.Input.Keyboard.JustDown(this.keys.N))this.restartLayout((Math.random()*0xFFFFFFFF)>>>0,this.floorProfileId);
+      if(Phaser.Input.Keyboard.JustDown(this.keys.ONE))this.restartLayout(this.layoutSeed,'compactCell');
+      if(Phaser.Input.Keyboard.JustDown(this.keys.TWO))this.restartLayout(this.layoutSeed,'largeDieCasting');
+      if(Phaser.Input.Keyboard.JustDown(this.keys.THREE))this.restartLayout(this.layoutSeed,'gigaCasting');
+      let sx=0,sy=0;
+      if(this.keys.A.isDown||this.keys.LEFT.isDown)sx-=1;
+      if(this.keys.D.isDown||this.keys.RIGHT.isDown)sx+=1;
+      if(this.keys.W.isDown||this.keys.UP.isDown)sy-=1;
+      if(this.keys.S.isDown||this.keys.DOWN.isDown)sy+=1;
+      if(this.joystick.active){sx=this.joystick.dx;sy=this.joystick.dy;}
+      const len=Math.hypot(sx,sy);
+      if(len>0){
+        sx/=len;sy/=len;
+        const w=unproject(sx,sy);
+        const dx=w.x*this.player.speed*dt,dy=w.y*this.player.speed*dt;
+        const nx=this.player.x+dx;if(!this.isBlocked(nx,this.player.y))this.player.x=nx;
+        const ny=this.player.y+dy;if(!this.isBlocked(this.player.x,ny))this.player.y=ny;
+      }
+      this.checkRoomEntry();
+      this.updateDepth(this.playerDepth,this.player.x,this.player.y);
+      const bob=len>0?Math.sin(this.time.now/95)*1.3:Math.sin(this.time.now/420)*.6;
+      this.playerView.y+=bob;
+      this.updateEnemies(dt);
+      this.updateOcclusion();
+      this.drawGates();
+      if(this.messageTimer>0){this.messageTimer-=dt;if(this.messageTimer<=0)this.message.setVisible(false);}
+      this.refreshHud();
+    }
+  }
+
+  window.addEventListener('error',event=>{
+    const panel=document.getElementById('load-error');
+    if(panel){
+      panel.style.display='block';
+      const heading=panel.querySelector('h2');
+      const message=panel.querySelector('p');
+      if(heading)heading.textContent='RobaRogue runtime error';
+      if(message)message.textContent=`${event.message||'Unknown error'}${event.lineno?` (line ${event.lineno})`:''}. Please send this message to the developer.`;
+    }
+  });
+
+  if(typeof Phaser==='undefined'){document.getElementById('load-error').style.display='block';return;}
+  const config={
+    type:Phaser.AUTO,parent:'game',width:VIEW_W,height:VIEW_H,backgroundColor:'#172127',
+    scale:{mode:Phaser.Scale.RESIZE,autoCenter:Phaser.Scale.CENTER_BOTH},
+    render:{antialias:true,pixelArt:false,roundPixels:false},scene:[EnvironmentScene]
+  };
+  const game=new Phaser.Game(config);
+  const syncViewport=()=>{
+    const width=Math.max(1,Math.round(window.visualViewport?.width||window.innerWidth));
+    const height=Math.max(1,Math.round(window.visualViewport?.height||window.innerHeight));
+    game.scale.resize(width,height);game.scale.refresh();
+  };
+  window.addEventListener('resize',syncViewport,{passive:true});
+  window.addEventListener('orientationchange',()=>{requestAnimationFrame(()=>requestAnimationFrame(syncViewport));setTimeout(syncViewport,250);},{passive:true});
+  if(window.visualViewport)window.visualViewport.addEventListener('resize',syncViewport,{passive:true});
+  requestAnimationFrame(syncViewport);
+})();
+</script>
+</body>
+</html>
