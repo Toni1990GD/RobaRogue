@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#17212b">
-<title>RobaRogue – Procedural Dungeon Generator 0.16.1</title>
+<title>RobaRogue – Procedural Dungeon Generator 0.16.7</title>
 <style>
   :root { color-scheme: dark; }
   * { box-sizing: border-box; }
@@ -20,12 +20,24 @@
 <div id="game"></div>
 <div id="load-error"><h2>RobaRogue could not start</h2><p>The game library could not be loaded. Check your internet connection and reload the page.</p></div>
 <div id="rotate"><div><div style="font-size:42px">↻</div><h2>Please rotate your phone</h2><p>RobaRogue is designed for landscape orientation.</p></div></div>
-<script src="https://cdn.jsdelivr.net/npm/phaser@3.80.1/dist/phaser.min.js" onerror="document.getElementById('load-error').style.display='block'"></script>
+<!-- Phaser is loaded before the game code. If the primary CDN has a transient
+     network failure, the parser-blocking fallback scripts try alternative CDNs. -->
+<script src="https://cdn.jsdelivr.net/npm/phaser@3.80.1/dist/phaser.min.js" crossorigin="anonymous"></script>
+<script>
+  if (!window.Phaser) {
+    document.write('<script src="https://unpkg.com/phaser@3.80.1/dist/phaser.min.js" crossorigin="anonymous"><\/script>');
+  }
+</script>
+<script>
+  if (!window.Phaser) {
+    document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/phaser/3.80.1/phaser.min.js" crossorigin="anonymous"><\/script>');
+  }
+</script>
 <script>
 (() => {
   'use strict';
 
-  // ROBAROGUE – Procedural Dungeon Generator 0.16
+  // ROBAROGUE – Procedural Dungeon Generator 0.16.7 + Compact Dynamic Factory Bounds
   // Seeded connected-room graph, configurable floor profiles, modular templates,
   // normalized room assets, and the Encounter Director.
 
@@ -52,18 +64,26 @@
     safeRadius:190,
     entryTriggerInset:64,
     machineZonePadding:10,
-    maxMachineDimension:FIELD_SIZE*1.5,
+    maxMachineDimension:FIELD_SIZE*2,
     placeholderSpawnLimit:4
   });
 
   const ROOM_WIDTH = ROOM_CONFIG.width*ROOM_CONFIG.scaleX;
   const ROOM_HEIGHT = ROOM_CONFIG.height*ROOM_CONFIG.scaleY;
   const ROOM_PROP_MAX = ROOM_CONFIG.maxMachineDimension;
-  // Outer factory wall stays at least two 80-unit floor fields away from every room edge.
-  const OUTER_WALL_CLEARANCE = FIELD_SIZE*2;
+  const MACHINE_SIZE_CLASS_MAX_FIELDS = Object.freeze({S:1,M:1.5,L:2});
+  const MACHINE_SIZE_CLASS_WORLD_MAX = Object.freeze({S:FIELD_SIZE,M:FIELD_SIZE*1.5,L:FIELD_SIZE*2});
+  // Factory expansion is capped at eight floor fields beyond the generated room network.
+  // The actual yard is later fitted to rooms, placed production cells and visible props;
+  // the full expansion envelope is only a placement limit, never an automatically empty border.
+  const MAX_FACTORY_EXTENSION_BLOCKS = 8;
+  const MAX_FACTORY_EXTENSION = FIELD_SIZE*MAX_FACTORY_EXTENSION_BLOCKS;
+  const FACTORY_WALL_MARGIN = 40;
+  const FACTORY_DECAL_MAX_REACH = MAX_FACTORY_EXTENSION-FACTORY_WALL_MARGIN-36;
+  const FACTORY_LOGISTICS_MAX_REACH = MAX_FACTORY_EXTENSION-FACTORY_WALL_MARGIN-100;
   const DEMO_PROP_SEED = 0x5C0FFEE;
-  // Mutable bounds are calculated from the current room layout and machine bay.
-  const YARD = { x:-1100, y:-200, w:6900, h:2700 };
+  // Recalculated after all rooms, production cells, logistics props and floor decals exist.
+  const YARD = { x:0, y:0, w:1, h:1 };
   const project = (x,y) => ({x:(x-y)*ISO_X, y:(x+y)*ISO_Y});
   const unproject = (sx,sy) => ({x:(sx/ISO_X+sy/ISO_Y)*0.5, y:(sy/ISO_Y-sx/ISO_X)*0.5});
   const clamp = (v,min,max) => Math.max(min,Math.min(max,v));
@@ -188,20 +208,26 @@
   });
 
   // Assets are deliberately kept separate from room geometry and zone layouts.
+  // Factory-only production machines are intentionally excluded from these room pools.
   const ROOM_ASSET_POOLS = Object.freeze({
     control:[
-      {name:'CONTROL CABINET',kind:'cabinet',w:68,h:58,height:56,accent:0x42a1c2},
-      {name:'LOCAL CONTROL PANEL',kind:'cabinet',w:70,h:58,height:52,accent:0x4b9db8}
+      {name:'TOOL CART',assetId:'toolCart',sizeClass:'S',w:80,h:80,scale:1.0},
+      {name:'MESH BIN',assetId:'meshBin',sizeClass:'S',w:80,h:80,scale:1.0},
+      {name:'PALLET STACK',assetId:'palletStack',sizeClass:'S',w:80,h:80,scale:1.0,assetArgsMode:'palletCount'}
     ],
     utility:[
-      {name:'HYDRAULIC UNIT',kind:'machine',w:104,h:82,height:45,accent:0x4b91a8},
-      {name:'COOLANT PUMP',kind:'machine',w:96,h:78,height:43,accent:0x548c9b},
-      {name:'LARGE COOLANT SKID',kind:'machine',w:116,h:104,height:52,accent:0x527f91}
+      {name:'HORIZONTAL BAND SAW',assetId:'horizontalBandSaw',sizeClass:'M',w:120,h:120,scale:1.0},
+      {name:'HYDRAULIC UNIT',assetId:'hydraulicUnit',sizeClass:'M',w:120,h:120,scale:1.2}
     ],
     mini:[
-      {name:'MINI PEDESTAL DRILL',kind:'drill',w:54,h:56,height:58,accent:0xc9a13f},
-      {name:'MINI PEDESTAL GRINDER',kind:'grinder',w:60,h:54,height:46,accent:0xc9a13f},
-      {name:'COMPACT TOOL STAND',kind:'bench',w:58,h:52,height:34,accent:0xd4a23a}
+      {name:'BENCH GRINDER',assetId:'benchGrinder',sizeClass:'S',w:80,h:80,scale:1.0},
+      {name:'PILLAR DRILL',assetId:'pillarDrill',sizeClass:'S',w:80,h:80,scale:1.0},
+      {name:'VERTICAL BAND SAW',assetId:'bandSaw',sizeClass:'S',w:80,h:80,scale:0.9},
+      {name:'INGOT PALLET',assetId:'ingotPallet',sizeClass:'S',w:80,h:80,scale:1.0},
+      {name:'MESH BIN',assetId:'meshBin',sizeClass:'S',w:80,h:80,scale:1.0},
+      {name:'CHIP HOPPER',assetId:'chipHopper',sizeClass:'S',w:80,h:80,scale:1.0,assetArgsMode:'chipState'},
+      {name:'PALLET STACK',assetId:'palletStack',sizeClass:'S',w:80,h:80,scale:1.0,assetArgsMode:'palletCount'},
+      {name:'TOOL CART',assetId:'toolCart',sizeClass:'S',w:80,h:80,scale:1.0}
     ]
   });
 
@@ -285,10 +311,8 @@
     // The generator packs rooms into a connected polyomino before world placement.
     preferredLoopRatio:0.16,
     maxGrowthAttempts:80,
-    yardPadding:OUTER_WALL_CLEARANCE+260,
-    machineBayWidth:760,
-    machineBayHeight:600,
-    machineBayGap:240
+    maxFactoryExtension:MAX_FACTORY_EXTENSION,
+    yardPadding:FACTORY_WALL_MARGIN
   });
 
   function distancePointToSegment(px,py,ax,ay,bx,by) {
@@ -298,6 +322,764 @@
     const t=clamp(((px-ax)*dx+(py-ay)*dy)/lenSq,0,1);
     return Math.hypot(px-(ax+t*dx),py-(ay+t*dy));
   }
+
+  // ---------------------------------------------------------------------
+  // USER-SUPPLIED MACHINE ASSETS – shared palette and isometric primitives
+  // ---------------------------------------------------------------------
+  const PALETTE = Object.freeze({
+    steelDark: { top:0x3b4856, left:0x222a33, right:0x2e3944 },
+    blueSteel: { top:0x4b6584, left:0x2c3e50, right:0x384d63 },
+    machined: { top:0xb2bec3, left:0x636e72, right:0x8395a7 },
+    drive: { top:0x485460, left:0x1e272e, right:0x2f3640 },
+    toolRed: { top:0xd63031, left:0x7b1d1d, right:0xa82525 },
+    safety: { top:0xf1c40f, left:0xb7950b, right:0xd4ac0d },
+    hotOrange:0xff5722,
+    hotYellow:0xffd54f,
+    outline:0x11161b
+  });
+
+  function drawDetails(g,x,y,type){
+    if(type==='vents'){
+      g.lineStyle(1.5,PALETTE.outline,0.9);
+      for(let i=0;i<4;i++)g.lineBetween(x,y+i*4,x+10,y+5+i*4);
+    }else if(type==='bolt'){
+      g.fillStyle(PALETTE.machined.top,1);
+      g.fillCircle(x,y,1.5);
+    }
+  }
+
+  function drawIsoBox(g,x,y,w,d,h,colorTop,colorLeft,colorRight,strokeColor=0x17202a){
+    const pTop=[
+      {x:x,y:y-h},
+      {x:x+w,y:y+w*.5-h},
+      {x:x+w-d,y:y+(w+d)*.5-h},
+      {x:x-d,y:y+d*.5-h}
+    ];
+    const pLeft=[
+      {x:x-d,y:y+d*.5-h},
+      {x:x+w-d,y:y+(w+d)*.5-h},
+      {x:x+w-d,y:y+(w+d)*.5},
+      {x:x-d,y:y+d*.5}
+    ];
+    const pRight=[
+      {x:x+w-d,y:y+(w+d)*.5-h},
+      {x:x+w,y:y+w*.5-h},
+      {x:x+w,y:y+w*.5},
+      {x:x+w-d,y:y+(w+d)*.5}
+    ];
+    g.lineStyle(1.5,strokeColor,1);
+    g.fillStyle(colorLeft,1);g.fillPoints(pLeft,true);g.strokePoints(pLeft,true);
+    g.fillStyle(colorRight,1);g.fillPoints(pRight,true);g.strokePoints(pRight,true);
+    g.fillStyle(colorTop,1);g.fillPoints(pTop,true);g.strokePoints(pTop,true);
+  }
+
+  // ---------------------------------------------------------------------
+  // FACTORY-WIDE FLOOR DECORATION – visual-only; no collision or placement footprint
+  // ---------------------------------------------------------------------
+  class IsoFloorMetalScrap extends Phaser.GameObjects.Container {
+    constructor(scene,x,y,scale=1.0){
+      super(scene,x,y);
+      const g=scene.add.graphics();
+      const offsets=[
+        {x:-14,y:-4},{x:-6,y:3},{x:4,y:-5},
+        {x:12,y:2},{x:-2,y:7},{x:16,y:-2},{x:-10,y:6}
+      ];
+      offsets.forEach((p,i)=>{
+        g.fillStyle(i%2===0?PALETTE.machined.top:0xeaf2f8,.95);
+        g.fillRect(p.x,p.y,3,1.5);
+      });
+      this.add(g);
+      this.setScale(scale);
+      scene.add.existing(this);
+    }
+  }
+
+  class IsoFloorCrack extends Phaser.GameObjects.Container {
+    constructor(scene,x,y,scale=1.0){
+      super(scene,x,y);
+      const g=scene.add.graphics();
+      g.fillStyle(0x141b1f,.85);
+      g.fillPoints([
+        {x:-6,y:-2},{x:4,y:-4},{x:9,y:1},{x:1,y:4},{x:-8,y:2}
+      ],true);
+      g.lineStyle(1.5,0x11171a,.95);
+      g.beginPath();
+      g.moveTo(-24,-8);g.lineTo(-14,-5);g.lineTo(-6,-2);
+      g.lineTo(6,2);g.lineTo(18,7);g.lineTo(26,9);g.strokePath();
+      g.beginPath();
+      g.moveTo(-14,-5);g.lineTo(-18,1);g.lineTo(-22,4);g.strokePath();
+      this.add(g);
+      this.setScale(scale);
+      scene.add.existing(this);
+    }
+  }
+
+  class IsoFloorDrain extends Phaser.GameObjects.Container {
+    constructor(scene,x,y,scale=1.0){
+      super(scene,x,y);
+      const g=scene.add.graphics();
+      // Moisture / dirt around the drain is part of the floor decal, not a cast shadow.
+      g.fillStyle(0x131a1e,.55);g.fillEllipse(0,0,56,28);
+      g.fillStyle(PALETTE.steelDark.left,1);g.lineStyle(1.5,PALETTE.outline,1);
+      g.fillEllipse(0,0,48,24);g.strokeEllipse(0,0,48,24);
+      g.fillStyle(0x0b0e11,1);g.fillEllipse(0,.5,41,20.5);
+      g.fillStyle(PALETTE.steelDark.top,1);g.lineStyle(1.2,PALETTE.outline,1);
+      g.fillEllipse(0,1,38,19);g.strokeEllipse(0,1,38,19);
+      g.lineStyle(1,PALETTE.outline,.65);
+      g.strokeEllipse(0,1,28,14);g.strokeEllipse(0,1,16,8);
+      g.fillStyle(PALETTE.machined.left,.8);g.fillEllipse(0,1,10,5);
+      g.lineStyle(1.6,0x090c0e,.95);
+      g.lineBetween(-13,1,-7,1);g.lineBetween(7,1,13,1);
+      g.lineBetween(-7,-3.5,-4,-2);g.lineBetween(4,-2,7,-3.5);
+      g.lineBetween(-7,5.5,-4,4);g.lineBetween(4,4,7,5.5);
+      g.fillStyle(PALETTE.steelDark.right,1);g.lineStyle(1,PALETTE.outline,1);
+      g.fillRect(-3,-10.5,6,3);g.strokeRect(-3,-10.5,6,3);
+      this.add(g);
+      this.setScale(scale);
+      scene.add.existing(this);
+    }
+  }
+
+  // Common lifecycle for machine assets. All asset-owned tweens and timers
+  // are registered here and stopped when the asset is destroyed or removed.
+  class ManagedMachineAsset extends Phaser.GameObjects.Container {
+    constructor(scene,x,y){
+      super(scene,x,y);
+      this.machineTweens=[];
+      this.machineTimers=[];
+      this.machineDisposed=false;
+    }
+    addMachineTween(config){
+      if(this.machineDisposed||!this.scene)return null;
+      // Remove completed one-shot tweens from the registry immediately. This is
+      // especially important for the horizontal saw's frequently spawned chips.
+      const originalOnComplete=config.onComplete;
+      let tween=null;
+      const managedConfig={
+        ...config,
+        onComplete:(...args)=>{
+          if(tween){
+            const index=this.machineTweens.indexOf(tween);
+            if(index!==-1)this.machineTweens.splice(index,1);
+          }
+          if(typeof originalOnComplete==='function'){
+            originalOnComplete.apply(config.callbackScope||this,args);
+          }
+        }
+      };
+      tween=this.scene.tweens.add(managedConfig);
+      this.machineTweens.push(tween);
+      return tween;
+    }
+    addMachineTimer(config){
+      if(this.machineDisposed||!this.scene)return null;
+      const timer=this.scene.time.addEvent(config);
+      this.machineTimers.push(timer);
+      return timer;
+    }
+    destroy(fromScene){
+      if(!this.machineDisposed){
+        this.machineDisposed=true;
+        const scene=this.scene;
+        for(const tween of this.machineTweens){
+          if(!tween)continue;
+          tween.stop();
+          if(scene&&scene.tweens)scene.tweens.remove(tween);
+        }
+        for(const timer of this.machineTimers){
+          if(timer&&scene&&scene.time)scene.time.removeEvent(timer);
+        }
+        this.machineTweens.length=0;
+        this.machineTimers.length=0;
+      }
+      return super.destroy(fromScene);
+    }
+  }
+
+  class IsoBenchGrinder extends ManagedMachineAsset {
+    constructor(scene,x,y,scale=1.0){
+      super(scene,x,y);
+      const gBack=scene.add.graphics(),wheels=scene.add.graphics(),gFront=scene.add.graphics();
+      drawIsoBox(gBack,0,9,34,34,5,PALETTE.machined.top,PALETTE.machined.left,PALETTE.machined.right,PALETTE.outline);
+      drawIsoBox(gBack,0,10,25,25,4,PALETTE.steelDark.top,PALETTE.steelDark.left,PALETTE.steelDark.right,PALETTE.outline);
+      drawIsoBox(gBack,0,9,22,22,36,PALETTE.blueSteel.top,PALETTE.blueSteel.left,PALETTE.blueSteel.right,PALETTE.outline);
+      drawIsoBox(gBack,-14,-4,10,12,8,PALETTE.steelDark.top,PALETTE.steelDark.left,PALETTE.steelDark.right,PALETTE.outline);
+      gBack.fillStyle(0x3498db,.8);gBack.fillPoints([{x:-14,y:-12},{x:-5,y:-7.5},{x:-16,y:-2},{x:-25,y:-6.5}],true);
+      drawIsoBox(gBack,0,-27,35,26,8,PALETTE.steelDark.top,PALETTE.steelDark.left,PALETTE.steelDark.right,PALETTE.outline);
+      drawIsoBox(gBack,-18,-32,10,18,22,PALETTE.steelDark.top,PALETTE.steelDark.left,PALETTE.steelDark.right,PALETTE.outline);
+      drawIsoBox(wheels,-16,-34,7,15,19,PALETTE.machined.top,PALETTE.machined.left,PALETTE.machined.right,PALETTE.outline);
+      drawIsoBox(wheels,22,-16,7,15,19,0x95a5a6,0x576574,0x7f8c8d,PALETTE.outline);
+      drawIsoBox(gFront,2,-33,28,22,22,PALETTE.drive.top,PALETTE.drive.left,PALETTE.drive.right,PALETTE.outline);
+      drawDetails(gFront,0,-50,'vents');
+      drawIsoBox(gFront,24,-15,11,18,22,PALETTE.safety.top,PALETTE.safety.left,PALETTE.safety.right,PALETTE.outline);
+      drawIsoBox(gFront,-30,-22,8,12,3,PALETTE.machined.top,PALETTE.machined.left,PALETTE.machined.right,PALETTE.outline);
+      drawIsoBox(gFront,5,-3,8,12,3,PALETTE.machined.top,PALETTE.machined.left,PALETTE.machined.right,PALETTE.outline);
+      drawIsoBox(gFront,-9,-18,8,8,10,PALETTE.safety.top,PALETTE.safety.left,PALETTE.safety.right,PALETTE.outline);
+      gFront.fillStyle(0x2ecc71,1);gFront.fillCircle(-15,-18.5,1.5);
+      gFront.fillStyle(0xe74c3c,1);gFront.fillCircle(-11.5,-17,1.5);
+      const spark1=scene.add.circle(-20,-24,2,PALETTE.hotYellow,1);
+      const spark2=scene.add.circle(-25,-21,1.5,PALETTE.hotOrange,1);
+      this.add([gBack,wheels,gFront,spark1,spark2]);
+      this.setScale(scale);
+      this.addMachineTween({targets:wheels,y:-.6,duration:45,yoyo:true,repeat:-1});
+      this.addMachineTween({targets:[spark1,spark2],x:'-=12',y:'+=14',alpha:{from:1,to:0},scale:{from:1.2,to:.2},duration:380,repeat:-1,repeatDelay:250});
+      scene.add.existing(this);
+    }
+    setMachineScale(scale){this.setScale(scale);return this;}
+  }
+
+  class IsoHorizontalBandSaw extends ManagedMachineAsset {
+    constructor(scene,x,y,scale=1.0){
+      super(scene,x,y);
+      const gBack=scene.add.graphics();
+      const sawArm=scene.add.container(18,-22);
+      const gFront=scene.add.graphics();
+      drawIsoBox(gBack,0,12,76,36,22,PALETTE.steelDark.top,PALETTE.steelDark.left,PALETTE.steelDark.right,PALETTE.outline);
+      drawDetails(gBack,-32,10,'vents');drawDetails(gBack,12,32,'vents');drawDetails(gBack,-44,6,'bolt');drawDetails(gBack,34,42,'bolt');
+      drawIsoBox(gBack,0,-10,78,38,5,PALETTE.machined.top,PALETTE.machined.left,PALETTE.machined.right,PALETTE.outline);
+      drawIsoBox(gBack,24,-12,16,22,16,PALETTE.blueSteel.top,PALETTE.blueSteel.left,PALETTE.blueSteel.right,PALETTE.outline);
+      drawIsoBox(gBack,-14,-15,16,8,12,PALETTE.steelDark.top,PALETTE.steelDark.left,PALETTE.steelDark.right,PALETTE.outline);
+      drawIsoBox(gBack,-16,-11,24,10,9,0xdce4e8,0x8395a7,0xb2bec3,PALETTE.outline);
+      gBack.lineStyle(1.5,PALETTE.outline,.9);gBack.lineBetween(-11,-18,-20,-13.5);
+      gBack.lineStyle(3,PALETTE.machined.top,1);gBack.lineBetween(4,-14,10,-26);
+      drawIsoBox(gBack,2,-12,6,6,8,PALETTE.drive.top,PALETTE.drive.left,PALETTE.drive.right,PALETTE.outline);
+      const armG=scene.add.graphics();
+      drawIsoBox(armG,-48,-22,56,22,16,PALETTE.blueSteel.top,PALETTE.blueSteel.left,PALETTE.blueSteel.right,PALETTE.outline);
+      drawIsoBox(armG,-52,-20,18,24,18,PALETTE.steelDark.top,PALETTE.steelDark.left,PALETTE.steelDark.right,PALETTE.outline);
+      drawIsoBox(armG,-6,-3,18,24,18,PALETTE.steelDark.top,PALETTE.steelDark.left,PALETTE.steelDark.right,PALETTE.outline);
+      drawDetails(armG,-12,-6,'bolt');
+      drawIsoBox(armG,4,-16,18,16,16,PALETTE.drive.top,PALETTE.drive.left,PALETTE.drive.right,PALETTE.outline);
+      drawDetails(armG,10,-22,'vents');
+      drawIsoBox(armG,-34,-14,28,6,8,PALETTE.safety.top,PALETTE.safety.left,PALETTE.safety.right,PALETTE.outline);
+      armG.lineStyle(2,PALETTE.outline,1);armG.lineBetween(-38,-17,-34,-15);armG.lineBetween(-26,-11,-22,-9);
+      armG.lineStyle(2,PALETTE.machined.top,1);armG.lineBetween(-44,-6,-12,10);
+      armG.lineStyle(2,0x2980b9,1);armG.beginPath();armG.moveTo(-22,-18);armG.lineTo(-26,-8);armG.lineTo(-28,-2);armG.strokePath();
+      const cutGlow=scene.add.circle(-28,1,2.5,PALETTE.hotOrange,.9);
+      sawArm.add([armG,cutGlow]);
+      drawIsoBox(gFront,-24,-5,16,8,12,PALETTE.machined.top,PALETTE.machined.left,PALETTE.machined.right,PALETTE.outline);
+      gFront.lineStyle(2.5,PALETTE.machined.top,1);gFront.lineBetween(-28,2,-38,7);
+      drawIsoBox(gFront,-40,6,5,10,10,PALETTE.drive.top,PALETTE.drive.left,PALETTE.drive.right,PALETTE.outline);
+      drawIsoBox(gFront,38,14,12,12,28,PALETTE.drive.top,PALETTE.drive.left,PALETTE.drive.right,PALETTE.outline);
+      gFront.fillStyle(PALETTE.safety.top,1);gFront.fillCircle(36,-12,3);
+      gFront.fillStyle(0xe74c3c,1);gFront.fillCircle(36,-12,1.8);
+      gFront.fillStyle(0x2ecc71,1);gFront.fillCircle(42,-9,1.5);
+      gFront.lineStyle(2,PALETTE.outline,1);gFront.beginPath();gFront.moveTo(32,6);gFront.lineTo(24,14);gFront.lineTo(18,10);gFront.strokePath();
+      const chipLayer=scene.add.container(-12,-14);
+      this.add([gBack,sawArm,gFront,chipLayer]);this.setScale(scale);
+      // Fine blade movement remains separate from the animated bow.
+      const blade=scene.add.graphics();
+      blade.lineStyle(2,PALETTE.machined.top,1);blade.lineBetween(-44,-6,-12,10);
+      blade.lineStyle(1,PALETTE.outline,1);
+      for(let t=.1;t<=.9;t+=.08){const bx=-44+32*t,by=-6+16*t;blade.lineBetween(bx,by,bx-1,by+1.5);}
+      sawArm.add(blade);
+      this.addMachineTween({targets:blade,x:1.2,y:.6,duration:45,yoyo:true,repeat:-1});
+      let isCutting=false;
+      const spawnSawChips=()=>{
+        if(!isCutting||this.machineDisposed||!this.scene)return;
+        for(let i=0;i<2;i++){
+          const isSpark=Math.random()>.45;
+          const color=isSpark?(Math.random()>.5?PALETTE.hotYellow:PALETTE.hotOrange):0xdce4e8;
+          const chip=scene.add.rectangle(Phaser.Math.Between(-3,3),Phaser.Math.Between(-2,2),isSpark?2.5:2,1.5,color);
+          chipLayer.add(chip);
+          this.addMachineTween({targets:chip,x:chip.x-Phaser.Math.Between(10,22),y:chip.y+Phaser.Math.Between(8,16),angle:Phaser.Math.Between(-180,180),alpha:{from:1,to:0},duration:Phaser.Math.Between(250,420),ease:'Quad.easeOut',onComplete:()=>chip.destroy()});
+        }
+      };
+      this.addMachineTimer({delay:75,callback:spawnSawChips,loop:true});
+      this.addMachineTween({targets:sawArm,angle:-9,duration:2400,hold:400,yoyo:true,repeat:-1,repeatDelay:800,ease:'Sine.easeInOut',onUpdate:()=>{
+        const cuttingNow=sawArm.angle < -4.5;
+        if(cuttingNow&&!isCutting){isCutting=true;cutGlow.setAlpha(.95);}
+        else if(!cuttingNow&&isCutting){isCutting=false;cutGlow.setAlpha(0);}
+      }});
+      scene.add.existing(this);
+    }
+  }
+
+  class IsoHydraulicUnit extends ManagedMachineAsset {
+    constructor(scene,x,y,scale=1.2){
+      super(scene,x,y);
+      const gBack=scene.add.graphics(),gFront=scene.add.graphics();
+      drawIsoBox(gBack,0,15,64,40,6,PALETTE.safety.top,PALETTE.safety.left,PALETTE.safety.right,PALETTE.outline);
+      gBack.lineStyle(2.5,PALETTE.outline,1);gBack.lineBetween(-30,29,-24,32);gBack.lineBetween(-18,35,-12,38);gBack.lineBetween(-6,41,0,44);gBack.lineBetween(6,37,12,34);
+      drawIsoBox(gBack,-2,9,58,34,24,PALETTE.blueSteel.top,PALETTE.blueSteel.left,PALETTE.blueSteel.right,PALETTE.outline);
+      drawIsoBox(gBack,-2,-15,58,34,3,PALETTE.machined.top,PALETTE.machined.left,PALETTE.machined.right,PALETTE.outline);
+      drawDetails(gBack,-32,-3,'bolt');drawDetails(gBack,-2,12,'bolt');
+      drawIsoBox(gBack,-16,1,18,2,13,PALETTE.steelDark.top,PALETTE.steelDark.left,PALETTE.steelDark.right,PALETTE.outline);
+      drawDetails(gBack,-22,-1,'bolt');drawDetails(gBack,-10,5,'bolt');drawDetails(gBack,-22,7,'bolt');
+      drawIsoBox(gBack,4,8,6,2,15,PALETTE.steelDark.top,PALETTE.steelDark.left,PALETTE.steelDark.right,PALETTE.outline);
+      gBack.fillStyle(0x111111,1);gBack.fillPoints([{x:4.5,y:33.5},{x:7.5,y:35},{x:7.5,y:26},{x:4.5,y:24.5}],true);
+      gBack.fillStyle(PALETTE.hotOrange,.95);gBack.fillPoints([{x:5,y:32.7},{x:7,y:34},{x:7,y:30},{x:5,y:28.5}],true);
+      drawIsoBox(gBack,-26,-22,6,6,6,PALETTE.drive.top,PALETTE.drive.left,PALETTE.drive.right,PALETTE.outline);
+      drawIsoBox(gBack,-26,-28,8,8,3,PALETTE.machined.top,PALETTE.machined.left,PALETTE.machined.right,PALETTE.outline);
+      drawIsoBox(gBack,-12,-18,24,16,16,PALETTE.drive.top,PALETTE.drive.left,PALETTE.drive.right,PALETTE.outline);
+      drawDetails(gBack,-18,-26,'vents');
+      drawIsoBox(gBack,-14,-34,9,9,6,PALETTE.steelDark.top,PALETTE.steelDark.left,PALETTE.steelDark.right,PALETTE.outline);
+      drawIsoBox(gBack,6,-12,10,12,12,PALETTE.machined.top,PALETTE.machined.left,PALETTE.machined.right,PALETTE.outline);
+      drawIsoBox(gFront,34,-8,12,12,10,PALETTE.machined.top,PALETTE.machined.left,PALETTE.machined.right,PALETTE.outline);
+      drawIsoBox(gFront,34,-18,12,12,26,PALETTE.steelDark.top,PALETTE.steelDark.left,PALETTE.steelDark.right,PALETTE.outline);
+      drawIsoBox(gFront,34,-36,12.4,12.4,4,PALETTE.safety.top,PALETTE.safety.left,PALETTE.safety.right,PALETTE.outline);
+      drawIsoBox(gFront,16,-24,10,10,14,PALETTE.blueSteel.top,PALETTE.blueSteel.left,PALETTE.blueSteel.right,PALETTE.outline);
+      drawIsoBox(gFront,16,-38,11,11,3,PALETTE.machined.top,PALETTE.machined.left,PALETTE.machined.right,PALETTE.outline);
+      drawIsoBox(gFront,18,-10,15,14,12,PALETTE.machined.top,PALETTE.machined.left,PALETTE.machined.right,PALETTE.outline);
+      drawIsoBox(gFront,14,-22,6,6,7,PALETTE.drive.top,PALETTE.drive.left,PALETTE.drive.right,PALETTE.outline);
+      drawIsoBox(gFront,23,-17.5,6,6,7,PALETTE.drive.top,PALETTE.drive.left,PALETTE.drive.right,PALETTE.outline);
+      gFront.fillStyle(PALETTE.hotYellow,1);gFront.fillCircle(13,-24,1.3);gFront.fillCircle(22,-19.5,1.3);
+      gFront.fillStyle(0xffffff,1);gFront.lineStyle(1.5,PALETTE.outline,1);gFront.fillCircle(13,-12,4.2);gFront.strokeCircle(13,-12,4.2);
+      const needle=scene.add.line(13.5,-11,0,0,0,-2.7,0xe74c3c).setLineWidth(1.3);
+      drawIsoBox(gFront,-24,-4,15,16,15,PALETTE.steelDark.top,PALETTE.steelDark.left,PALETTE.steelDark.right,PALETTE.outline);
+      gFront.lineStyle(1.2,PALETTE.outline,.95);gFront.strokeCircle(-27,-6,5.5);gFront.strokeCircle(-27,-6,2.8);
+      const fan=scene.add.graphics({x:-27,y:-6});fan.lineStyle(1.5,PALETTE.machined.top,.9);fan.lineBetween(-4.5,0,4.5,0);fan.lineBetween(0,-4.5,0,4.5);
+      gFront.lineStyle(2.2,PALETTE.outline,1);gFront.beginPath();gFront.moveTo(10,-14);gFront.lineTo(12,-26);gFront.lineTo(18,-22);gFront.strokePath();
+      gFront.beginPath();gFront.moveTo(25,-12);gFront.lineTo(31,-18);gFront.lineTo(35,-12);gFront.strokePath();
+      const statusLed=scene.add.circle(-14,-36,1.8,0x2ecc71,1);
+      this.add([gBack,gFront,fan,needle,statusLed]);this.setScale(scale);
+      this.addMachineTween({targets:fan,angle:360,duration:900,repeat:-1,ease:'Linear'});
+      this.addMachineTween({targets:needle,angle:{from:-12,to:38},duration:1300,yoyo:true,repeat:-1,ease:'Sine.easeInOut'});
+      this.addMachineTween({targets:statusLed,alpha:{from:.4,to:1},duration:750,yoyo:true,repeat:-1});
+      scene.add.existing(this);
+    }
+  }
+
+  class IsoPillarDrill extends ManagedMachineAsset {
+    constructor(scene,x,y,scale=1.0){
+      super(scene,x,y);
+      const gBack=scene.add.graphics(),spindle=scene.add.graphics(),gFront=scene.add.graphics();
+      drawIsoBox(gBack,2,10,38,32,7,PALETTE.steelDark.top,PALETTE.steelDark.left,PALETTE.steelDark.right,PALETTE.outline);
+      drawIsoBox(gBack,8,6,24,22,2,PALETTE.machined.top,PALETTE.machined.left,PALETTE.machined.right,PALETTE.outline);
+      drawIsoBox(gBack,12,7,10,10,74,PALETTE.machined.top,PALETTE.machined.left,PALETTE.machined.right,PALETTE.outline);
+      drawIsoBox(gBack,8,-22,14,14,10,PALETTE.blueSteel.top,PALETTE.blueSteel.left,PALETTE.blueSteel.right,PALETTE.outline);
+      drawIsoBox(gBack,-4,-32,26,26,5,PALETTE.machined.top,PALETTE.machined.left,PALETTE.machined.right,PALETTE.outline);
+      gBack.lineStyle(1,PALETTE.outline,.7);gBack.lineBetween(-12,-37,8,-27);gBack.lineBetween(-18,-34,2,-24);
+      drawIsoBox(gBack,-6,-32,12,12,5,PALETTE.steelDark.top,PALETTE.steelDark.left,PALETTE.steelDark.right,PALETTE.outline);
+      drawIsoBox(gBack,-7,-35,8,6,3,0xdce4e8,0x8395a7,0xb2bec3,PALETTE.outline);
+      drawIsoBox(gBack,24,-56,16,16,18,PALETTE.drive.top,PALETTE.drive.left,PALETTE.drive.right,PALETTE.outline);
+      drawDetails(gBack,30,-64,'vents');
+      drawIsoBox(spindle,-6,-56,5,5,10,PALETTE.machined.top,PALETTE.machined.left,PALETTE.machined.right,PALETTE.outline);
+      drawIsoBox(spindle,-6,-49,6,6,16,PALETTE.drive.top,PALETTE.drive.left,PALETTE.drive.right,PALETTE.outline);
+      spindle.lineStyle(2,PALETTE.machined.top,1);spindle.lineBetween(-6,-46,-6,-39);
+      drawIsoBox(gFront,4,-67,36,20,14,PALETTE.blueSteel.top,PALETTE.blueSteel.left,PALETTE.blueSteel.right,PALETTE.outline);
+      gFront.lineStyle(2,PALETTE.machined.top,1);gFront.lineBetween(25,-50,12,-48);gFront.lineBetween(25,-50,28,-64);gFront.lineBetween(25,-50,35,-42);
+      gFront.fillStyle(PALETTE.outline,1);gFront.fillCircle(12,-48,2);gFront.fillCircle(28,-64,2);gFront.fillCircle(35,-42,2);
+      drawIsoBox(gFront,-12,-56,6,6,9,PALETTE.safety.top,PALETTE.safety.left,PALETTE.safety.right,PALETTE.outline);
+      gFront.fillStyle(0xe74c3c,1);gFront.fillCircle(-16,-57,1.5);gFront.fillStyle(0x2ecc71,1);gFront.fillCircle(-13.5,-56.5,1.4);
+      const drillHeat=scene.add.circle(-6,-42,2,PALETTE.hotOrange,0);
+      this.add([gBack,spindle,gFront,drillHeat]);this.setScale(scale);
+      this.addMachineTween({targets:spindle,y:5,duration:1100,hold:300,yoyo:true,repeat:-1,repeatDelay:900,ease:'Sine.easeInOut',onYoyo:()=>{
+        this.addMachineTween({targets:drillHeat,alpha:{from:.9,to:0},scale:{from:.8,to:1.5},duration:450});
+      }});
+      scene.add.existing(this);
+    }
+  }
+
+  class IsoBandSaw extends ManagedMachineAsset {
+    constructor(scene,x,y,scale=.9){
+      super(scene,x,y);
+      const gBack=scene.add.graphics(),blade=scene.add.graphics(),gFront=scene.add.graphics();
+      drawIsoBox(gBack,0,12,48,36,24,PALETTE.steelDark.top,PALETTE.steelDark.left,PALETTE.steelDark.right,PALETTE.outline);
+      drawDetails(gBack,-18,6,'vents');drawDetails(gBack,-28,2,'bolt');drawDetails(gBack,-6,13,'bolt');
+      drawIsoBox(gBack,26,-2,18,20,20,PALETTE.drive.top,PALETTE.drive.left,PALETTE.drive.right,PALETTE.outline);
+      drawDetails(gBack,32,-8,'vents');
+      drawIsoBox(gBack,18,-6,10,8,22,PALETTE.safety.top,PALETTE.safety.left,PALETTE.safety.right,PALETTE.outline);
+      drawIsoBox(gBack,12,-12,18,22,54,PALETTE.blueSteel.top,PALETTE.blueSteel.left,PALETTE.blueSteel.right,PALETTE.outline);
+      drawIsoBox(gBack,-14,-12,34,34,6,PALETTE.machined.top,PALETTE.machined.left,PALETTE.machined.right,PALETTE.outline);
+      gBack.lineStyle(1,PALETTE.outline,.7);gBack.lineBetween(-20,-15,2,-4);gBack.lineBetween(-28,-11,-6,0);
+      gBack.lineStyle(1.5,0x000000,1);gBack.lineBetween(-22,-8,-14,-12);
+      blade.lineStyle(2,PALETTE.machined.top,1);blade.lineBetween(-15,-45,-15,-10);
+      blade.lineStyle(1,PALETTE.outline,1);for(let z=-42;z<-12;z+=4)blade.lineBetween(-16,z,-14,z+1);
+      drawIsoBox(gFront,-4,-56,36,22,18,PALETTE.blueSteel.top,PALETTE.blueSteel.left,PALETTE.blueSteel.right,PALETTE.outline);
+      drawIsoBox(gFront,-12,-52,16,6,16,PALETTE.steelDark.top,PALETTE.steelDark.left,PALETTE.steelDark.right,PALETTE.outline);
+      drawDetails(gFront,-14,-54,'bolt');drawDetails(gFront,-6,-51,'bolt');
+      drawIsoBox(gFront,-4,-70,6,6,6,PALETTE.machined.top,PALETTE.machined.left,PALETTE.machined.right,PALETTE.outline);
+      drawIsoBox(gFront,-15,-36,7,7,14,PALETTE.safety.top,PALETTE.safety.left,PALETTE.safety.right,PALETTE.outline);
+      gFront.lineStyle(2,PALETTE.outline,1);gFront.lineBetween(-20,-41,-15,-38.5);gFront.lineBetween(-20,-35,-15,-32.5);
+      drawIsoBox(gFront,4,-34,8,6,14,PALETTE.drive.top,PALETTE.drive.left,PALETTE.drive.right,PALETTE.outline);
+      gFront.fillStyle(PALETTE.safety.top,1);gFront.fillCircle(2,-39,2.5);gFront.fillStyle(0xe74c3c,1);gFront.fillCircle(2,-39,1.5);
+      const cutHeat=scene.add.circle(-15,-11,2.5,PALETTE.hotOrange,.85);
+      this.add([gBack,blade,gFront,cutHeat]);this.setScale(scale);
+      this.addMachineTween({targets:blade,y:2,duration:60,repeat:-1});
+      this.addMachineTween({targets:cutHeat,alpha:{from:.3,to:.9},scale:{from:.8,to:1.3},duration:400,yoyo:true,repeat:-1});
+      scene.add.existing(this);
+    }
+  }
+
+
+
+  class IsoIngotPallet extends ManagedMachineAsset {
+    constructor(scene,x,y,scale=1.0){
+      super(scene,x,y);
+      const g=scene.add.graphics();
+      const wood={top:0xb08968,left:0x6f4e37,right:0x8d6346};
+      drawIsoBox(g,0,14,36,26,3,wood.top,wood.left,wood.right,PALETTE.outline);
+      drawIsoBox(g,0,11,36,26,2,wood.top,wood.left,wood.right,PALETTE.outline);
+      for(let i=0;i<4;i++){
+        drawIsoBox(g,-2+i*8.5,8+i*4.25,7,22,5,0xe3eaee,PALETTE.machined.left,PALETTE.machined.top,PALETTE.outline);
+      }
+      for(let j=0;j<3;j++){
+        drawIsoBox(g,-2-j*7.5,3+j*3.75,31,6,5,0xf5f8fa,PALETTE.machined.left,0xdce4e8,PALETTE.outline);
+      }
+      g.lineStyle(1.8,PALETTE.outline,.95);
+      g.beginPath();g.moveTo(-14,28);g.lineTo(-14,13);g.lineTo(7,2);g.strokePath();
+      g.beginPath();g.moveTo(-2,34);g.lineTo(-2,19);g.lineTo(19,8);g.strokePath();
+      this.add(g);this.setScale(scale);scene.add.existing(this);
+    }
+  }
+
+  class IsoMeshBin extends ManagedMachineAsset {
+    constructor(scene,x,y,scale=1.0){
+      super(scene,x,y);
+      const gBack=scene.add.graphics(),gFront=scene.add.graphics();
+      drawIsoBox(gBack,0,14,34,24,4,PALETTE.steelDark.top,PALETTE.steelDark.left,PALETTE.steelDark.right,PALETTE.outline);
+      gBack.fillStyle(0x1b242c,.85);
+      gBack.fillPoints([{x:0,y:-12},{x:34,y:5},{x:34,y:23},{x:0,y:6}],true);
+      gBack.fillPoints([{x:-24,y:0},{x:0,y:-12},{x:0,y:6},{x:-24,y:18}],true);
+      const castings=[
+        {x:-6,y:2,w:12,d:8,h:6},{x:6,y:4,w:14,d:9,h:7},
+        {x:-2,y:7,w:11,d:10,h:5},{x:2,y:-2,w:10,d:8,h:6}
+      ];
+      castings.forEach(c=>drawIsoBox(gBack,c.x,c.y,c.w,c.d,c.h,0xdce4e8,PALETTE.machined.left,PALETTE.machined.top,PALETTE.outline));
+      gFront.fillStyle(PALETTE.blueSteel.left,.35);
+      gFront.fillPoints([{x:-24,y:0},{x:10,y:17},{x:10,y:35},{x:-24,y:18}],true);
+      gFront.fillStyle(PALETTE.blueSteel.right,.35);
+      gFront.fillPoints([{x:10,y:17},{x:34,y:5},{x:34,y:23},{x:10,y:35}],true);
+      gFront.lineStyle(1,PALETTE.machined.top,.75);
+      for(let i=1;i<=4;i++){const gx=-24+i*6.8,gy=i*3.4;gFront.lineBetween(gx,gy,gx,gy+18);gFront.lineBetween(-24,i*3.6,10,17+i*3.6);}
+      for(let i=1;i<=3;i++){const gx=10+i*6,gy=17-i*3;gFront.lineBetween(gx,gy,gx,gy+18);gFront.lineBetween(10,17+i*3.6,34,5+i*3.6);}
+      drawIsoBox(gFront,-21,20,3,3,21,PALETTE.blueSteel.top,PALETTE.blueSteel.left,PALETTE.blueSteel.right,PALETTE.outline);
+      drawIsoBox(gFront,31,25,3,3,21,PALETTE.blueSteel.top,PALETTE.blueSteel.left,PALETTE.blueSteel.right,PALETTE.outline);
+      drawIsoBox(gFront,10,35,3,3,21,PALETTE.blueSteel.top,PALETTE.blueSteel.left,PALETTE.blueSteel.right,PALETTE.outline);
+      gFront.fillStyle(PALETTE.safety.top,1);gFront.lineStyle(1.2,PALETTE.outline,1);
+      const tag=[{x:-12,y:12},{x:-2,y:17},{x:-2,y:23},{x:-12,y:18}];gFront.fillPoints(tag,true);gFront.strokePoints(tag,true);
+      this.add([gBack,gFront]);this.setScale(scale);scene.add.existing(this);
+    }
+  }
+
+  class IsoChipHopper extends ManagedMachineAsset {
+    constructor(scene,x,y,scale=1.0,isFull=true){
+      super(scene,x,y);
+      const gBack=scene.add.graphics(),gFront=scene.add.graphics();
+      drawIsoBox(gBack,0,14,34,24,6,PALETTE.steelDark.top,PALETTE.steelDark.left,PALETTE.steelDark.right,PALETTE.outline);
+      gBack.fillStyle(0x0b0f14,1);
+      gBack.fillPoints([{x:-13,y:19.5},{x:-7,y:22.5},{x:-7,y:25.5},{x:-13,y:22.5}],true);
+      gBack.fillPoints([{x:-3,y:24.5},{x:3,y:27.5},{x:3,y:30.5},{x:-3,y:27.5}],true);
+      drawIsoBox(gBack,4,6,26,22,18,PALETTE.blueSteel.top,PALETTE.blueSteel.left,PALETTE.blueSteel.right,PALETTE.outline);
+      gBack.fillStyle(0x161d24,1);
+      gBack.fillPoints([{x:4,y:-11},{x:28,y:1},{x:8,y:11},{x:-16,y:-1}],true);
+      if(isFull){
+        gBack.fillStyle(PALETTE.machined.right,1);
+        gBack.fillPoints([{x:-14,y:-2},{x:4,y:-13},{x:26,y:-1},{x:8,y:9}],true);
+        gBack.fillStyle(0xdce4e8,1);
+        gBack.fillPoints([{x:-6,y:-5},{x:4,y:-12},{x:18,y:-3},{x:6,y:3}],true);
+        gBack.fillStyle(PALETTE.machined.top,1);gBack.fillCircle(2,-7,1.5);gBack.fillCircle(10,-3,1.5);gBack.fillCircle(-3,-3,1.2);
+      }
+      gFront.lineStyle(1.5,PALETTE.outline,1);gFront.fillStyle(PALETTE.blueSteel.left,1);
+      const front=[{x:-22,y:4},{x:0,y:15},{x:0,y:22},{x:-16,y:14}];gFront.fillPoints(front,true);gFront.strokePoints(front,true);
+      gFront.lineStyle(2.5,PALETTE.safety.top,1);gFront.lineBetween(-21,5,-1,15);
+      drawIsoBox(gFront,24,6,4,4,14,PALETTE.safety.top,PALETTE.safety.left,PALETTE.safety.right,PALETTE.outline);
+      gFront.lineStyle(2,PALETTE.machined.top,1);gFront.lineBetween(26,-8,30,-14);drawDetails(gFront,18,14,'bolt');
+      this.add([gBack,gFront]);this.setData('isFull',!!isFull);this.setScale(scale);scene.add.existing(this);
+    }
+  }
+
+  class IsoPalletStack extends ManagedMachineAsset {
+    constructor(scene,x,y,scale=1.0,count=4){
+      super(scene,x,y);
+      const g=scene.add.graphics();
+      const wood={top:0xb08968,left:0x6f4e37,right:0x8d6346};
+      const safeCount=clamp(Math.round(count),3,6);
+      for(let i=0;i<safeCount;i++){
+        const baseY=14-i*5.5;const jitterX=i===safeCount-1?1.5:0;
+        drawIsoBox(g,jitterX,baseY,36,26,3.5,wood.left,wood.left,wood.right,PALETTE.outline);
+        g.fillStyle(0x1c140d,1);
+        g.fillPoints([{x:-18+jitterX,y:baseY+11},{x:-10+jitterX,y:baseY+15},{x:-10+jitterX,y:baseY+17.5},{x:-18+jitterX,y:baseY+13.5}],true);
+        g.fillPoints([{x:-4+jitterX,y:baseY+18},{x:4+jitterX,y:baseY+22},{x:4+jitterX,y:baseY+24.5},{x:-4+jitterX,y:baseY+20.5}],true);
+        drawIsoBox(g,jitterX,baseY-3.5,36,26,2,wood.top,wood.left,wood.right,PALETTE.outline);
+        if(i===safeCount-1){
+          g.lineStyle(1,PALETTE.outline,.65);
+          g.lineBetween(-6+jitterX,baseY-2.5,28+jitterX,baseY+14.5);
+          g.lineBetween(-13+jitterX,baseY+1,21+jitterX,baseY+18);
+          g.lineBetween(-20+jitterX,baseY+4.5,14+jitterX,baseY+21.5);
+        }
+      }
+      this.add(g);this.setData('stackCount',safeCount);this.setScale(scale);scene.add.existing(this);
+    }
+  }
+
+  class IsoToolCart extends ManagedMachineAsset {
+    constructor(scene,x,y,scale=1.0){
+      super(scene,x,y);
+      const gBack=scene.add.graphics(),gFront=scene.add.graphics();
+      drawIsoBox(gBack,12,8,5,5,5,PALETTE.machined.top,PALETTE.outline,PALETTE.drive.right,PALETTE.outline);
+      drawIsoBox(gBack,-16,12,5,5,5,PALETTE.machined.top,PALETTE.outline,PALETTE.drive.right,PALETTE.outline);
+      drawIsoBox(gBack,14,22,5,5,5,PALETTE.machined.top,PALETTE.outline,PALETTE.drive.right,PALETTE.outline);
+      drawIsoBox(gBack,-2,24,5,5,5,PALETTE.machined.top,PALETTE.outline,PALETTE.drive.right,PALETTE.outline);
+      drawIsoBox(gBack,0,15,35,23,2.5,PALETTE.safety.top,PALETTE.safety.left,PALETTE.safety.right,PALETTE.outline);
+      drawIsoBox(gBack,0,14,34,22,26,PALETTE.toolRed.top,PALETTE.toolRed.left,PALETTE.toolRed.right,PALETTE.outline);
+      const drawerHeights=[4,-1,-6,-11];
+      drawerHeights.forEach(dy=>{
+        gFront.lineStyle(1.2,PALETTE.outline,.9);gFront.lineBetween(-20,dy+16,10,dy+31);
+        gFront.lineStyle(1.8,PALETTE.machined.top,1);gFront.lineBetween(-18,dy+14.5,8,dy+27.5);
+      });
+      gFront.fillStyle(PALETTE.machined.top,1);gFront.fillCircle(8,3,1.5);
+      drawIsoBox(gFront,0,-12,35,23,3,PALETTE.machined.top,PALETTE.machined.left,PALETTE.machined.right,PALETTE.outline);
+      gFront.fillStyle(PALETTE.drive.left,1);
+      gFront.fillPoints([{x:0,y:-14.5},{x:32.5,y:2},{x:12,y:12},{x:-20,y:-4.5}],true);
+      gFront.lineStyle(2,PALETTE.machined.top,1);gFront.lineBetween(-6,-4,12,4);
+      gFront.lineStyle(1.8,PALETTE.safety.top,1);gFront.lineBetween(4,-5,16,1);
+      gFront.lineStyle(1.2,PALETTE.machined.top,1);gFront.lineBetween(16,1,22,4);
+      this.add([gBack,gFront]);this.setScale(scale);scene.add.existing(this);
+    }
+  }
+
+  class IsoMeltingFurnace extends ManagedMachineAsset {
+    constructor(scene,x,y,scale=1.0){
+      super(scene,x,y);
+      const gBack=scene.add.graphics(),gFront=scene.add.graphics();
+      drawIsoBox(gBack,0,8,56,56,12,PALETTE.steelDark.top,PALETTE.steelDark.left,PALETTE.steelDark.right,PALETTE.outline);
+      gBack.fillStyle(0x0b0f14,1);
+      gBack.fillPoints([{x:-40,y:26},{x:-30,y:31},{x:-30,y:36},{x:-40,y:31}],true);
+      gBack.fillPoints([{x:-20,y:36},{x:-10,y:41},{x:-10,y:46},{x:-20,y:41}],true);
+      drawDetails(gBack,-48,22,'bolt');drawDetails(gBack,-2,45,'bolt');
+      drawIsoBox(gBack,0,-4,52,52,46,PALETTE.blueSteel.top,PALETTE.blueSteel.left,PALETTE.blueSteel.right,PALETTE.outline);
+      drawIsoBox(gBack,0,-20,54,54,4,PALETTE.steelDark.top,PALETTE.steelDark.left,PALETTE.steelDark.right,PALETTE.outline);
+      drawIsoBox(gBack,0,-38,54,54,4,PALETTE.steelDark.top,PALETTE.steelDark.left,PALETTE.steelDark.right,PALETTE.outline);
+      drawIsoBox(gBack,0,-50,52,52,4,PALETTE.machined.top,PALETTE.machined.left,PALETTE.machined.right,PALETTE.outline);
+      drawDetails(gBack,-44,-28,'bolt');drawDetails(gBack,0,-6,'bolt');drawDetails(gBack,44,-28,'bolt');
+      drawIsoBox(gBack,18,-54,15,15,22,PALETTE.drive.top,PALETTE.drive.left,PALETTE.drive.right,PALETTE.outline);
+      drawDetails(gBack,5.5,-64,'vents');
+      drawIsoBox(gBack,18,-76,16,16,3,PALETTE.safety.top,PALETTE.safety.left,PALETTE.safety.right,PALETTE.outline);
+      drawIsoBox(gFront,-28,12,22,26,26,PALETTE.steelDark.top,PALETTE.steelDark.left,PALETTE.steelDark.right,PALETTE.outline);
+      drawIsoBox(gFront,-28,-14,23,27,3,PALETTE.safety.top,PALETTE.safety.left,PALETTE.safety.right,PALETTE.outline);
+      gFront.fillStyle(PALETTE.hotOrange,1);
+      gFront.fillPoints([{x:-28,y:-13},{x:-11,y:-4.5},{x:-31,y:5.5},{x:-48,y:-3}],true);
+      gFront.fillStyle(PALETTE.hotYellow,1);
+      gFront.fillPoints([{x:-28,y:-10},{x:-17,y:-4.5},{x:-31,y:2.5},{x:-42,y:-3}],true);
+      drawIsoBox(gFront,34,8,13,18,34,PALETTE.drive.top,PALETTE.drive.left,PALETTE.drive.right,PALETTE.outline);
+      drawDetails(gFront,17,-6,'vents');
+      gFront.fillStyle(0x111111,1);gFront.fillStyle(PALETTE.hotOrange,1);gFront.fillCircle(40,-5,1.6);
+      gFront.fillStyle(0x2ecc71,1);gFront.fillCircle(40.5,5,1.6);
+      gFront.lineStyle(2.2,PALETTE.outline,1);gFront.beginPath();gFront.moveTo(26,-54);gFront.lineTo(36,-49);gFront.lineTo(36,-24);gFront.strokePath();
+      const glow=scene.add.ellipse(-28,-5,34,17,PALETTE.hotOrange,.45);
+      this.add([gBack,gFront,glow]);this.setScale(scale);
+      this.addMachineTween({targets:glow,alpha:{from:.25,to:.65},scaleX:{from:.92,to:1.08},scaleY:{from:.92,to:1.08},duration:850,yoyo:true,repeat:-1,ease:'Sine.easeInOut'});
+      scene.add.existing(this);
+    }
+  }
+
+  class IsoTrimPressUnit extends ManagedMachineAsset {
+    constructor(scene,x,y,scale=1.2){
+      super(scene,x,y);
+      const gBack=scene.add.graphics(),ram=scene.add.graphics(),gFront=scene.add.graphics();
+      drawIsoBox(gBack,52,-5,36,18,14,PALETTE.steelDark.top,PALETTE.steelDark.left,PALETTE.steelDark.right,PALETTE.outline);
+      gBack.fillStyle(0x111111,1);gBack.fillPoints([{x:52,y:-19},{x:86,y:-2},{x:70,y:6},{x:36,y:-11}],true);
+      drawIsoBox(gBack,15,-5,46,44,22,PALETTE.blueSteel.top,PALETTE.blueSteel.left,PALETTE.blueSteel.right,PALETTE.outline);
+      drawIsoBox(gBack,15,-27,38,36,5,PALETTE.machined.top,PALETTE.machined.left,PALETTE.machined.right,PALETTE.outline);
+      drawIsoBox(gBack,8,-32,12,36,42,PALETTE.blueSteel.top,PALETTE.blueSteel.left,PALETTE.blueSteel.right,PALETTE.outline);
+      drawIsoBox(ram,22,-48,10,10,14,PALETTE.machined.top,PALETTE.machined.left,PALETTE.machined.right,PALETTE.outline);
+      drawIsoBox(ram,18,-38,28,26,6,PALETTE.steelDark.top,PALETTE.steelDark.left,PALETTE.steelDark.right,PALETTE.outline);
+      drawIsoBox(gFront,15,-74,46,44,14,PALETTE.blueSteel.top,PALETTE.blueSteel.left,PALETTE.blueSteel.right,PALETTE.outline);
+      drawDetails(gFront,-12,-62,'bolt');drawDetails(gFront,15,-48,'bolt');
+      drawIsoBox(gFront,18,-88,20,18,12,PALETTE.drive.top,PALETTE.drive.left,PALETTE.drive.right,PALETTE.outline);
+      drawIsoBox(gFront,-25,20,42,38,24,PALETTE.steelDark.top,PALETTE.steelDark.left,PALETTE.steelDark.right,PALETTE.outline);
+      gFront.fillStyle(0x2980b9,.88);
+      gFront.fillPoints([{x:-25,y:-1},{x:12,y:17.5},{x:-21,y:34},{x:-58,y:15.5}],true);
+      gFront.lineStyle(1,0xaed6f1,.8);gFront.lineBetween(-35,11,-13,23);gFront.lineBetween(-26,8,-7,18);
+      drawIsoBox(gFront,14,8,3.5,3.5,38,PALETTE.safety.top,PALETTE.safety.left,PALETTE.safety.right,PALETTE.outline);
+      drawIsoBox(gFront,46,-8,3.5,3.5,38,PALETTE.safety.top,PALETTE.safety.left,PALETTE.safety.right,PALETTE.outline);
+      drawIsoBox(gFront,2,-6,10,8,12,PALETTE.drive.top,PALETTE.drive.left,PALETTE.drive.right,PALETTE.outline);
+      gFront.fillStyle(PALETTE.safety.top,1);gFront.fillCircle(0,-14,2.2);
+      gFront.fillStyle(0xe74c3c,1);gFront.fillCircle(0,-14,1.3);gFront.fillStyle(0x2ecc71,1);gFront.fillCircle(5,-11.5,1.4);
+      gFront.lineStyle(2,PALETTE.outline,1);gFront.beginPath();gFront.moveTo(8,-82);gFront.lineTo(-2,-77);gFront.lineTo(-2,-16);gFront.strokePath();
+      const steam=scene.add.circle(-35,-5,10,0xffffff,.35);
+      this.add([gBack,ram,gFront,steam]);this.setScale(scale);
+      this.addMachineTween({targets:ram,y:10,duration:350,yoyo:true,repeat:-1,repeatDelay:1900,ease:'Quad.easeIn'});
+      this.addMachineTween({targets:steam,y:-25,alpha:0,scale:1.8,duration:2000,repeat:-1,ease:'Sine.easeOut'});
+      scene.add.existing(this);
+    }
+  }
+
+  class IsoDieCastingMachine extends ManagedMachineAsset {
+    constructor(scene,x,y,scale=1.5){
+      super(scene,x,y);
+      const gBack=scene.add.graphics(),movingUnit=scene.add.graphics(),gFront=scene.add.graphics();
+      drawIsoBox(gBack,-20,-10,134,42,16,PALETTE.steelDark.top,PALETTE.steelDark.left,PALETTE.steelDark.right,PALETTE.outline);
+      drawIsoBox(gBack,-20,-26,134,42,2.5,PALETTE.machined.top,PALETTE.machined.left,PALETTE.machined.right,PALETTE.outline);
+      drawDetails(gBack,-48,-2,'vents');drawDetails(gBack,28,36,'vents');
+      drawIsoBox(gBack,-38,-28.5,38,28,26,PALETTE.blueSteel.top,PALETTE.blueSteel.left,PALETTE.blueSteel.right,PALETTE.outline);
+      drawIsoBox(gBack,-44,-54.5,9,9,24,PALETTE.drive.top,PALETTE.drive.left,PALETTE.drive.right,PALETTE.outline);
+      drawIsoBox(gBack,-30,-47.5,9,9,24,PALETTE.drive.top,PALETTE.drive.left,PALETTE.drive.right,PALETTE.outline);
+      drawIsoBox(gBack,-44,-72,9.4,9.4,3,PALETTE.safety.top,PALETTE.safety.left,PALETTE.safety.right,PALETTE.outline);
+      drawIsoBox(gBack,-30,-65,9.4,9.4,3,PALETTE.safety.top,PALETTE.safety.left,PALETTE.safety.right,PALETTE.outline);
+      drawIsoBox(gBack,-12,-32,12,12,8,PALETTE.steelDark.top,PALETTE.steelDark.left,PALETTE.steelDark.right,PALETTE.outline);
+      gBack.fillStyle(PALETTE.hotOrange,1);gBack.fillCircle(-12,-35,3);
+      drawIsoBox(gBack,0,-28.5,14,42,46,PALETTE.blueSteel.top,PALETTE.blueSteel.left,PALETTE.blueSteel.right,PALETTE.outline);
+      drawIsoBox(gBack,14,-24.5,10,26,30,PALETTE.machined.top,PALETTE.machined.left,PALETTE.machined.right,PALETTE.outline);
+      gBack.lineStyle(3,PALETTE.machined.top,1);gBack.lineBetween(10,-66,86,-28);
+      drawIsoBox(movingUnit,32,-13.5,10,26,30,PALETTE.machined.top,PALETTE.machined.left,PALETTE.machined.right,PALETTE.outline);
+      drawIsoBox(movingUnit,42,-10.5,12,40,44,PALETTE.blueSteel.top,PALETTE.blueSteel.left,PALETTE.blueSteel.right,PALETTE.outline);
+      drawIsoBox(movingUnit,54,-4.5,22,16,16,PALETTE.drive.top,PALETTE.drive.left,PALETTE.drive.right,PALETTE.outline);
+      drawIsoBox(gFront,82,12.5,14,42,46,PALETTE.blueSteel.top,PALETTE.blueSteel.left,PALETTE.blueSteel.right,PALETTE.outline);
+      drawDetails(gFront,88,-28,'bolt');drawDetails(gFront,64,-16,'bolt');
+      gFront.lineStyle(3,PALETTE.machined.top,1);gFront.lineBetween(-16,-52,60,-14);
+      gFront.fillStyle(PALETTE.safety.top,.92);gFront.lineStyle(1.5,PALETTE.outline,1);
+      const doorFrame=[{x:-12,y:-44},{x:36,y:-20},{x:36,y:17},{x:-12,y:-7}];
+      gFront.fillPoints(doorFrame,true);gFront.strokePoints(doorFrame,true);
+      gFront.lineStyle(2,PALETTE.outline,1);gFront.lineBetween(-6,-6,-2,-4);gFront.lineBetween(8,1,12,3);gFront.lineBetween(22,8,26,10);
+      gFront.fillStyle(0x81ecec,.4);
+      const windowPts=[{x:-6,y:-35},{x:30,y:-17},{x:30,y:6},{x:-6,y:-12}];
+      gFront.fillPoints(windowPts,true);gFront.strokePoints(windowPts,true);
+      drawIsoBox(gFront,96,18,10,12,26,PALETTE.drive.top,PALETTE.drive.left,PALETTE.drive.right,PALETTE.outline);
+      gFront.fillStyle(0x2ecc71,1);gFront.fillCircle(95,-5,1.6);gFront.fillStyle(0xe74c3c,1);gFront.fillCircle(99,-3,1.8);
+      drawIsoBox(gFront,88,-33.5,5,5,12,0x2ecc71,0x1e8449,0x27ae60,PALETTE.outline);
+      this.add([gBack,movingUnit,gFront]);this.setScale(scale);
+      this.addMachineTween({targets:movingUnit,x:-8,y:-4,duration:900,hold:1600,yoyo:true,repeat:-1,ease:'Power1'});
+      scene.add.existing(this);
+    }
+  }
+
+
+  class IsoCncMill5Axis extends ManagedMachineAsset {
+    constructor(scene,x,y,scale=1.0){
+      super(scene,x,y);
+      const gBack=scene.add.graphics(),spindleHead=scene.add.graphics(),gFront=scene.add.graphics();
+      // Machine bed and cabinet structure
+      drawIsoBox(gBack,-10,4,86,52,16,PALETTE.steelDark.top,PALETTE.steelDark.left,PALETTE.steelDark.right,PALETTE.outline);
+      drawDetails(gBack,-38,12,'bolt');drawDetails(gBack,18,40,'bolt');
+      drawIsoBox(gBack,-21,-10,24,44,46,PALETTE.blueSteel.top,PALETTE.blueSteel.left,PALETTE.blueSteel.right,PALETTE.outline);
+      drawDetails(gBack,-58,-22,'vents');
+      drawIsoBox(gBack,10,0,62,50,80,PALETTE.blueSteel.top,PALETTE.blueSteel.left,PALETTE.blueSteel.right,PALETTE.outline);
+      // Dark illuminated machining chamber
+      gBack.fillStyle(0x161f27,1);
+      gBack.fillPoints([{x:-23,y:-48},{x:19,y:-28},{x:19,y:25},{x:-23,y:5}],true);
+      drawIsoBox(gBack,2,-6,18,18,6,PALETTE.machined.top,PALETTE.machined.left,PALETTE.machined.right,PALETTE.outline);
+      drawIsoBox(gBack,3,-12,12,10,5,0xdce4e8,0x8395a7,0xb2bec3,PALETTE.outline);
+      drawIsoBox(gBack,52,-2,22,26,28,PALETTE.drive.top,PALETTE.drive.left,PALETTE.drive.right,PALETTE.outline);
+      // Animated five-axis spindle head
+      drawIsoBox(spindleHead,2,-32,10,10,12,PALETTE.steelDark.top,PALETTE.steelDark.left,PALETTE.steelDark.right,PALETTE.outline);
+      drawIsoBox(spindleHead,3,-24,6,6,8,PALETTE.machined.top,PALETTE.machined.left,PALETTE.machined.right,PALETTE.outline);
+      spindleHead.lineStyle(2,0xffffff,1);spindleHead.lineBetween(3,-20,3,-15);
+      // Front safety window, roof equipment and signal tower
+      gFront.lineStyle(1.5,PALETTE.safety.top,1);gFront.fillStyle(0x81ecec,.28);
+      const windowPts=[{x:-23,y:-48},{x:19,y:-28},{x:19,y:25},{x:-23,y:5}];
+      gFront.fillPoints(windowPts,true);gFront.strokePoints(windowPts,true);
+      drawIsoBox(gFront,4,-64,44,28,8,PALETTE.drive.top,PALETTE.drive.left,PALETTE.drive.right,PALETTE.outline);
+      drawDetails(gFront,4,-65,'vents');
+      drawIsoBox(gFront,28,-56,4,4,12,0x2ecc71,0x1e8449,0x27ae60,PALETTE.outline);
+      // Operator console
+      drawIsoBox(gFront,34,14,14,8,22,PALETTE.drive.top,PALETTE.drive.left,PALETTE.drive.right,PALETTE.outline);
+      gFront.fillStyle(0x0984e3,.9);gFront.fillPoints([{x:28,y:-4},{x:36,y:0},{x:36,y:7},{x:28,y:3}],true);
+      gFront.fillStyle(PALETTE.safety.top,1);gFront.fillCircle(32,11,2.5);
+      gFront.fillStyle(0xe74c3c,1);gFront.fillCircle(32,11,1.5);
+      const coolantSpark=scene.add.circle(4,-14,2,0x81ecec,.8);
+      this.add([gBack,spindleHead,gFront,coolantSpark]);this.setScale(scale);
+      this.addMachineTween({targets:spindleHead,x:{from:-5,to:6},y:{from:-2,to:3},duration:950,yoyo:true,repeat:-1,ease:'Sine.easeInOut'});
+      this.addMachineTween({targets:coolantSpark,x:{from:-1,to:9},alpha:{from:.3,to:.95},duration:450,yoyo:true,repeat:-1});
+      scene.add.existing(this);
+    }
+  }
+
+  class IsoHeatTreatmentFurnace extends ManagedMachineAsset {
+    constructor(scene,x,y,scale=1.0){
+      super(scene,x,y);
+      const gBack=scene.add.graphics(),door=scene.add.graphics(),gFront=scene.add.graphics();
+      // Main steel frame and entry roller conveyor
+      drawIsoBox(gBack,-10,-4,118,48,12,PALETTE.steelDark.top,PALETTE.steelDark.left,PALETTE.steelDark.right,PALETTE.outline);
+      drawDetails(gBack,-38,4,'vents');drawDetails(gBack,22,34,'vents');
+      drawDetails(gBack,-52,-2,'bolt');drawDetails(gBack,46,47,'bolt');
+      drawIsoBox(gBack,88,33,28,34,4,PALETTE.machined.top,PALETTE.machined.left,PALETTE.machined.right,PALETTE.outline);
+      gBack.lineStyle(1.5,PALETTE.outline,.85);
+      for(let r=96;r<=108;r+=5)gBack.lineBetween(r,34+(r-88)*.5,r-28,48+(r-88)*.5);
+      // Insulated furnace body and roof
+      drawIsoBox(gBack,-10,-16,98,48,46,PALETTE.blueSteel.top,PALETTE.blueSteel.left,PALETTE.blueSteel.right,PALETTE.outline);
+      drawIsoBox(gBack,-10,-62,98,48,3,PALETTE.machined.top,PALETTE.machined.left,PALETTE.machined.right,PALETTE.outline);
+      gBack.lineStyle(1.2,PALETTE.outline,.45);
+      for(let i=1;i<=3;i++){
+        const lx=-58+i*24.5,ly=8+i*12.25;
+        gBack.lineBetween(lx,ly-46,lx,ly);
+      }
+      // Hot chamber at the loading end
+      gBack.fillStyle(PALETTE.hotOrange,1);
+      gBack.fillPoints([{x:88,y:-1},{x:88,y:33},{x:62,y:46},{x:62,y:12}],true);
+      gBack.fillStyle(PALETTE.hotYellow,.9);
+      gBack.fillPoints([{x:85,y:5},{x:85,y:29},{x:66,y:38.5},{x:66,y:14.5}],true);
+      // Roof circulation fans and exhaust stacks
+      drawIsoBox(gBack,-12,-50,22,22,11,PALETTE.drive.top,PALETTE.drive.left,PALETTE.drive.right,PALETTE.outline);
+      drawIsoBox(gBack,40,-25,22,22,11,PALETTE.drive.top,PALETTE.drive.left,PALETTE.drive.right,PALETTE.outline);
+      drawIsoBox(gBack,-12,-50,8,8,20,PALETTE.steelDark.top,PALETTE.steelDark.left,PALETTE.steelDark.right,PALETTE.outline);
+      drawIsoBox(gBack,40,-25,8,8,20,PALETTE.steelDark.top,PALETTE.steelDark.left,PALETTE.steelDark.right,PALETTE.outline);
+      // Animated insulated lift door and yellow safety edge
+      drawIsoBox(door,87,33,4,34,32,PALETTE.machined.top,PALETTE.machined.left,PALETTE.machined.right,PALETTE.outline);
+      drawIsoBox(door,87.5,33,5,34,3,PALETTE.safety.top,PALETTE.safety.left,PALETTE.safety.right,PALETTE.outline);
+      // Portal frame, light curtains and control cabinet
+      drawIsoBox(gFront,86,-3,8,48,15,PALETTE.steelDark.top,PALETTE.steelDark.left,PALETTE.steelDark.right,PALETTE.outline);
+      drawIsoBox(gFront,91,33,3,3,34,PALETTE.safety.top,PALETTE.safety.left,PALETTE.safety.right,PALETTE.outline);
+      drawIsoBox(gFront,61,48,3,3,34,PALETTE.safety.top,PALETTE.safety.left,PALETTE.safety.right,PALETTE.outline);
+      drawIsoBox(gFront,-24,14,26,14,34,PALETTE.drive.top,PALETTE.drive.left,PALETTE.drive.right,PALETTE.outline);
+      drawDetails(gFront,-30,8,'vents');
+      gFront.fillStyle(0x111111,1);gFront.fillPoints([{x:-32,y:-5},{x:-22,y:0},{x:-22,y:8},{x:-32,y:3}],true);
+      gFront.fillStyle(PALETTE.hotOrange,1);gFront.fillCircle(-27,1.5,1.8);
+      gFront.fillStyle(0x2ecc71,1);gFront.fillCircle(-16,6,1.8);
+      const heatGlow=scene.add.ellipse(75,29,30,26,PALETTE.hotOrange,.35);
+      this.add([gBack,door,gFront,heatGlow]);this.setScale(scale);
+      this.addMachineTween({targets:door,y:-20,duration:1400,hold:1200,yoyo:true,repeat:-1,repeatDelay:2500,ease:'Sine.easeInOut'});
+      this.addMachineTween({targets:heatGlow,alpha:{from:.2,to:.55},duration:900,yoyo:true,repeat:-1});
+      scene.add.existing(this);
+    }
+  }
+
+  const CUSTOM_MACHINE_CLASSES = Object.freeze({
+    benchGrinder:IsoBenchGrinder,
+    horizontalBandSaw:IsoHorizontalBandSaw,
+    hydraulicUnit:IsoHydraulicUnit,
+    pillarDrill:IsoPillarDrill,
+    bandSaw:IsoBandSaw,
+    ingotPallet:IsoIngotPallet,
+    meshBin:IsoMeshBin,
+    chipHopper:IsoChipHopper,
+    palletStack:IsoPalletStack,
+    toolCart:IsoToolCart,
+    meltingFurnace:IsoMeltingFurnace,
+    trimPress:IsoTrimPressUnit,
+    dieCastingMachine:IsoDieCastingMachine,
+    cncMill5Axis:IsoCncMill5Axis,
+    heatTreatmentFurnace:IsoHeatTreatmentFurnace
+  });
+
+  const CUSTOM_MACHINE_VISUAL_BOUNDS = Object.freeze({
+    benchGrinder:{left:-54,right:54,top:-62,bottom:54},
+    horizontalBandSaw:{left:-78,right:78,top:-76,bottom:66},
+    hydraulicUnit:{left:-58,right:58,top:-62,bottom:66},
+    pillarDrill:{left:-55,right:55,top:-88,bottom:54},
+    bandSaw:{left:-55,right:55,top:-82,bottom:60},
+    ingotPallet:{left:-34,right:40,top:-18,bottom:50},
+    meshBin:{left:-30,right:40,top:-22,bottom:52},
+    chipHopper:{left:-32,right:38,top:-24,bottom:48},
+    palletStack:{left:-34,right:42,top:-34,bottom:52},
+    toolCart:{left:-50,right:45,top:-28,bottom:56},
+    meltingFurnace:{left:-66,right:66,top:-86,bottom:70},
+    trimPress:{left:-78,right:104,top:-112,bottom:82},
+    dieCastingMachine:{left:-68,right:118,top:-90,bottom:90},
+    cncMill5Axis:{left:-78,right:90,top:-86,bottom:84},
+    heatTreatmentFurnace:{left:-86,right:136,top:-104,bottom:86}
+  });
+
+  // Local center of each asset's actual base contact polygon.
+  // The world footprint is anchored to this point, not to the sprite origin.
+  const CUSTOM_MACHINE_FLOOR_PIVOTS = Object.freeze({
+    benchGrinder:{x:0,y:26},
+    horizontalBandSaw:{x:20,y:40},
+    hydraulicUnit:{x:12,y:41},
+    pillarDrill:{x:5,y:27.5},
+    bandSaw:{x:6,y:33},
+    ingotPallet:{x:5,y:29.5},
+    meshBin:{x:5,y:28.5},
+    chipHopper:{x:5,y:28.5},
+    palletStack:{x:5,y:29.5},
+    toolCart:{x:6,y:29.5},
+    meltingFurnace:{x:0,y:36},
+    trimPress:{x:8,y:24},
+    dieCastingMachine:{x:26,y:34},
+    cncMill5Axis:{x:10,y:40},
+    heatTreatmentFurnace:{x:20,y:45}
+  });
 
   class EnvironmentScene extends Phaser.Scene {
     constructor() {
@@ -309,6 +1091,10 @@
       this.obstacles=[];
       this.depthEntries=[];
       this.occluders=[];
+      this.productionAreas=[];
+      this.factoryAssetAnchors=[];
+      this.decorKeepOuts=[];
+      this.floorDecalAnchors=[];
       this.enemies=[];
       this.completedCombatRooms=0;
       this.encounterHistory=[];
@@ -318,6 +1104,8 @@
       this.layoutSeed=DEMO_PROP_SEED;
       this.floorProfileId='compactCell';
       this.propRng=mulberry32(this.layoutSeed);
+      // Unique namespace for floor chunk textures across Scene restarts.
+      this.floorTextureGeneration=0;
       this.debugVisible=false;
       this.generatedCombatRoomCount=0;
       this.layoutStats=null;
@@ -334,6 +1122,24 @@
     }
 
     create() {
+      // Remove previous visible floor-chunk textures before rebuilding. TextureManager
+      // survives Scene restarts, so this prevents old cached chunks accumulating.
+      if(this.floorChunkCache){
+        for(const [chunkKey,entry] of this.floorChunkCache){
+          if(entry.image&&!entry.image.destroyed)entry.image.destroy();
+          // The Map key is a world-coordinate pair, NOT the Phaser texture key.
+          // Remove the actual texture key stored on the cache entry.
+          if(entry.textureKey&&this.textures.exists(entry.textureKey)){
+            this.textures.remove(entry.textureKey);
+          }
+        }
+      }
+      // Each Scene creation gets its own texture namespace. This also protects
+      // profile switches that reuse the same seed and world chunk coordinates.
+      this.floorTextureGeneration=(this.floorTextureGeneration+1)>>>0;
+      this.floorChunkCache=new Map();
+      this.floorChunkData=new Map();
+
       // Phaser can restart this same Scene instance when the seed or floor
       // profile changes. Clear all run/layout collections before rebuilding.
       this.rooms=[];
@@ -342,6 +1148,10 @@
       this.obstacles=[];
       this.depthEntries=[];
       this.occluders=[];
+      this.productionAreas=[];
+      this.factoryAssetAnchors=[];
+      this.decorKeepOuts=[];
+      this.floorDecalAnchors=[];
       this.enemies=[];
       this.completedCombatRooms=0;
       this.encounterHistory=[];
@@ -355,16 +1165,23 @@
       this.cameras.main.setBackgroundColor('#172127');
       this.createFloorPlan();
       this.createLayers();
-      this.drawContinuousYard();
-      this.drawFactoryBoundary();
-      this.drawRoomRailings();
-      this.drawCorridorRailings();
-      this.drawMachineBay();
-      this.drawFloorDecals();
+
+      // Build actual content before calculating the factory floor dimensions.
+      // This prevents a reserved machine bay or unused decoration space from
+      // stretching the floor beyond what the generated layout really needs.
       this.createRoomMachines();
       this.drawRoomDebug();
-      this.createOutsideWorkshopProps();
       this.createExternalProductionLine();
+      this.createOutsideWorkshopProps();
+      this.drawFloorDecals();
+      this.calculateFinalYardBounds();
+
+      // The floor texture chunks and outer wall now cover only occupied content
+      // plus a small practical wall margin.
+      this.drawContinuousYard();
+      this.drawFactoryBoundary(); // Split perimeter walls register into the shared depth sort.
+      this.drawRoomRailings();
+      this.drawCorridorRailings();
       // Spawn safe zones remain active in room data but are intentionally invisible.
       this.drawGates();
 
@@ -596,6 +1413,10 @@
       const baseY=260;
 
       const ordered=allCells.slice().sort((a,b)=>a.gy-b.gy||a.gx-b.gx);
+      this.roomGridMeta={
+        minGX,maxGX,minGY,maxGY,baseX,baseY,stepX,stepY,
+        occupiedKeys:new Set(allCells.map(c=>this.getCellKey(c.gx,c.gy)))
+      };
       let combatId=0;
       for(let i=0;i<ordered.length;i++){
         const cell=ordered[i];
@@ -640,29 +1461,20 @@
         loopCount:this.corridors.length-this.rooms.length+1
       };
 
-      // Separate outside machine bay: never consumes a room or corridor cell.
-      const minRoomX=Math.min(...this.rooms.map(r=>r.x));
-      const minRoomY=Math.min(...this.rooms.map(r=>r.y));
-      this.machineBay={
-        x:minRoomX-DUNGEON_CONFIG.machineBayWidth-DUNGEON_CONFIG.machineBayGap,
-        y:minRoomY+ROOM_HEIGHT*0.25,
-        w:DUNGEON_CONFIG.machineBayWidth,
-        h:DUNGEON_CONFIG.machineBayHeight
-      };
-
       this.player.x=this.startRoom.x+this.startRoom.w/2;
       this.player.y=this.startRoom.y+this.startRoom.h/2;
 
-      // Include the small service props above the dashed machine bay when sizing the yard.
-      const propBounds={x:this.machineBay.x,y:this.machineBay.y-370,w:390,h:330};
-      const bounds=[...this.rooms,...this.corridors,this.machineBay,propBounds];
-      const minX=Math.min(...bounds.map(b=>b.x));
-      const minY=Math.min(...bounds.map(b=>b.y));
-      const maxX=Math.max(...bounds.map(b=>b.x+b.w));
-      const maxY=Math.max(...bounds.map(b=>b.y+b.h));
-      const padding=DUNGEON_CONFIG.yardPadding;
-      YARD.x=minX-padding;YARD.y=minY-padding;
-      YARD.w=maxX-minX+padding*2;YARD.h=maxY-minY+padding*2;
+      // The room/corridor union defines the center of the permitted factory
+      // expansion envelope. It is not itself used as the final floor size.
+      const structure=[...this.rooms,...this.corridors];
+      const minX=Math.min(...structure.map(b=>b.x));
+      const minY=Math.min(...structure.map(b=>b.y));
+      const maxX=Math.max(...structure.map(b=>b.x+b.w));
+      const maxY=Math.max(...structure.map(b=>b.y+b.h));
+      this.roomBounds={x:minX,y:minY,w:maxX-minX,h:maxY-minY};
+      const ext=DUNGEON_CONFIG.maxFactoryExtension;
+      this.factorySpawnBounds={x:minX-ext,y:minY-ext,w:maxX-minX+ext*2,h:maxY-minY+ext*2};
+      this.floorDecalAnchors=[];
 
       this.validateRoomConnections();
       this.propRng=mulberry32((this.layoutSeed^hashString(profile.id+'-assets'))>>>0);
@@ -772,13 +1584,20 @@
     }
 
     createLayers() {
-      this.floorGraphics=this.add.graphics().setDepth(0);
+      // Static floor base is one simple polygon. Floor tiles are split into
+      // screen-space chunks so Phaser can cull off-screen chunks independently.
+      this.floorBaseGraphics=this.add.graphics().setDepth(0);
+      this.floorTileChunks=[];
+      this.floorDetailGraphics=this.add.graphics().setDepth(2);
       this.floorDecalGraphics=this.add.graphics().setDepth(15);
-      this.boundaryGraphics=this.add.graphics().setDepth(100);
+      // The factory perimeter is split into depth-sorted segments so it can occlude actors.
+      this.outerWallSegments=[];
       this.railGraphics=this.add.graphics().setDepth(450);
       this.gateGraphics=this.add.graphics().setDepth(480);
+      this.lastGateSignature=null;
       this.debugGraphics=this.add.graphics().setDepth(490);
       this.labelLayer=this.add.container(0,0).setDepth(600);
+      this.hudCache={};
     }
 
     getCameraZoom() {
@@ -800,39 +1619,67 @@
     }
 
     drawContinuousYard() {
-      const g=this.floorGraphics;
+      const base=this.floorBaseGraphics;
+      const detail=this.floorDetailGraphics;
       const corners=[
-        this.iso(YARD.x,YARD.y),this.iso(YARD.x+YARD.w,YARD.y),
-        this.iso(YARD.x+YARD.w,YARD.y+YARD.h),this.iso(YARD.x,YARD.y+YARD.h)
+        this.iso(YARD.x,YARD.y),
+        this.iso(YARD.x+YARD.w,YARD.y),
+        this.iso(YARD.x+YARD.w,YARD.y+YARD.h),
+        this.iso(YARD.x,YARD.y+YARD.h)
       ];
-      this.addPoly(g,corners,0x293438,1,0x11191d,5);
+      this.addPoly(base,corners,0x293438,1,0x11191d,5);
 
-      // Continuous factory floor: same paving extends between and beyond rooms.
+      // Floor tiles are grouped into deterministic world-screen chunks. Their
+      // vector geometry is rasterized only when a chunk approaches the camera.
+      // This keeps the visible floor crisp without retaining thousands of live
+      // Graphics paths or allocating one huge texture for the entire dungeon.
+      this.floorChunkSize=768;
+      this.floorChunkPadding=96;
+      this.floorChunkData=new Map();
+      this.floorChunkCache=this.floorChunkCache||new Map();
+      this.floorTileChunks=[];
+
+      const tileSize=120;
+      const shades=['#303b40','#2d383c','#323d41','#2a3539'];
       let ix=0;
-      for(let x=YARD.x;x<YARD.x+YARD.w;x+=120,ix++){
+      for(let x=YARD.x;x<YARD.x+YARD.w;x+=tileSize,ix++){
         let iy=0;
-        for(let y=YARD.y;y<YARD.y+YARD.h;y+=120,iy++){
-          const x2=Math.min(x+120,YARD.x+YARD.w),y2=Math.min(y+120,YARD.y+YARD.h);
-          const p=[this.iso(x,y),this.iso(x2,y),this.iso(x2,y2),this.iso(x,y2)];
-          const shades=[0x303b40,0x2d383c,0x323d41,0x2a3539];
-          this.addPoly(g,p,shades[(ix*3+iy*5)%shades.length],1,0x728084,0.45);
-          if((ix+iy)%2===0){
-            const q=this.iso(x+60,y+60);
-            g.fillStyle(0x151e22,0.65);g.fillCircle(q.x,q.y,1.8);
-            g.fillStyle(0x9ba7a6,0.45);g.fillCircle(q.x,q.y,0.8);
+        for(let y=YARD.y;y<YARD.y+YARD.h;y+=tileSize,iy++){
+          const x2=Math.min(x+tileSize,YARD.x+YARD.w);
+          const y2=Math.min(y+tileSize,YARD.y+YARD.h);
+          const points=[
+            this.iso(x,y),this.iso(x2,y),
+            this.iso(x2,y2),this.iso(x,y2)
+          ];
+          const centerX=points.reduce((sum,p)=>sum+p.x,0)/4;
+          const centerY=points.reduce((sum,p)=>sum+p.y,0)/4;
+          const chunkX=Math.floor(centerX/this.floorChunkSize)*this.floorChunkSize;
+          const chunkY=Math.floor(centerY/this.floorChunkSize)*this.floorChunkSize;
+          const key=`${chunkX},${chunkY}`;
+          let chunk=this.floorChunkData.get(key);
+          if(!chunk){
+            chunk={x:chunkX,y:chunkY,tiles:[]};
+            this.floorChunkData.set(key,chunk);
           }
+          chunk.tiles.push({
+            points,
+            fill:shades[(ix*3+iy*5)%shades.length],
+            bolt:(ix+iy)%2===0,
+            boltX:centerX,
+            boltY:centerY
+          });
         }
       }
 
-      // Rooms are identified by their geometry and low perimeter railings;
-      // no room-name labels are drawn in the world.
+      // Room and corridor markings are few, so they remain in one static detail layer.
       for(const room of this.rooms){
-        const p=[this.iso(room.x,room.y),this.iso(room.x+room.w,room.y),this.iso(room.x+room.w,room.y+room.h),this.iso(room.x,room.y+room.h)];
-        g.lineStyle(2,0xc0a256,0.16);
-        for(let i=0;i<4;i++)g.lineBetween(p[i].x,p[i].y,p[(i+1)%4].x,p[(i+1)%4].y);
+        const p=[
+          this.iso(room.x,room.y),this.iso(room.x+room.w,room.y),
+          this.iso(room.x+room.w,room.y+room.h),this.iso(room.x,room.y+room.h)
+        ];
+        detail.lineStyle(2,0xc0a256,0.16);
+        for(let i=0;i<4;i++)detail.lineBetween(p[i].x,p[i].y,p[(i+1)%4].x,p[(i+1)%4].y);
       }
-
-      // Corridor floor markings are integrated in the continuous paving.
       for(const c of this.corridors){
         const a=c.axis==='horizontal'
           ? this.iso(c.x+12,c.y+c.h/2)
@@ -840,33 +1687,165 @@
         const b=c.axis==='horizontal'
           ? this.iso(c.x+c.w-12,c.y+c.h/2)
           : this.iso(c.x+c.w/2,c.y+c.h-12);
-        g.lineStyle(2,0xe4b442,0.32);g.lineBetween(a.x,a.y,b.x,b.y);
+        detail.lineStyle(2,0xe4b442,0.25);
+        detail.lineBetween(a.x,a.y,b.x,b.y);
+      }
+    }
+
+    createFloorChunk(chunk) {
+      const pad=this.floorChunkPadding;
+      const size=this.floorChunkSize+pad*2;
+      const textureKey=`rr_floor_${this.floorTextureGeneration}_${this.floorProfileId}_${this.layoutSeed.toString(16)}_${chunk.x}_${chunk.y}`;
+      // Defensive cleanup: createCanvas returns undefined if the key already
+      // exists in Phaser's TextureManager. Unique generation keys should make
+      // this rare, but removing a stale key is safer than aborting the Scene.
+      if(this.textures.exists(textureKey)){
+        this.textures.remove(textureKey);
+      }
+      const texture=this.textures.createCanvas(textureKey,size,size);
+      if(!texture){
+        throw new Error(`Could not create floor chunk texture ${textureKey}. Check Canvas/WebGL texture allocation.`);
+      }
+      const ctx=texture.getContext();
+      ctx.clearRect(0,0,size,size);
+      const originX=chunk.x-pad;
+      const originY=chunk.y-pad;
+
+      for(const tile of chunk.tiles){
+        ctx.beginPath();
+        ctx.moveTo(tile.points[0].x-originX,tile.points[0].y-originY);
+        for(let i=1;i<tile.points.length;i++){
+          ctx.lineTo(tile.points[i].x-originX,tile.points[i].y-originY);
+        }
+        ctx.closePath();
+        ctx.fillStyle=tile.fill;
+        ctx.fill();
+
+        // Blend tile edges into their own fill color. No bright seams are drawn.
+        ctx.lineWidth=1.25;
+        ctx.strokeStyle=tile.fill;
+        ctx.stroke();
+
+        if(tile.bolt){
+          const bx=tile.boltX-originX;
+          const by=tile.boltY-originY;
+          ctx.beginPath();
+          ctx.arc(bx,by,1.8,0,Math.PI*2);
+          ctx.fillStyle='rgba(15,23,27,0.55)';
+          ctx.fill();
+          ctx.beginPath();
+          ctx.arc(bx-0.25,by-0.25,0.65,0,Math.PI*2);
+          ctx.fillStyle='rgba(145,158,158,0.28)';
+          ctx.fill();
+        }
+      }
+
+      texture.refresh();
+      const image=this.add.image(originX,originY,textureKey)
+        .setOrigin(0,0)
+        .setDepth(1);
+      const entry={image,textureKey,x:originX,y:originY,width:size,height:size};
+      this.floorChunkCache.set(`${chunk.x},${chunk.y}`,entry);
+      return entry;
+    }
+
+    updateFloorChunkVisibility() {
+      if(!this.floorChunkData||!this.floorChunkCache)return;
+      const camera=this.cameras.main;
+      const view=camera.worldView;
+      if(!view||!Number.isFinite(view.x)||!Number.isFinite(view.width)||view.width<=0)return;
+
+      // Include the maximum tile overhang so an edge tile is already loaded
+      // before it becomes visible at the edge of the camera.
+      const margin=this.floorChunkPadding;
+      const size=this.floorChunkSize;
+      const minChunkX=Math.floor((view.x-margin)/size)*size;
+      const maxChunkX=Math.floor((view.x+view.width+margin)/size)*size;
+      const minChunkY=Math.floor((view.y-margin)/size)*size;
+      const maxChunkY=Math.floor((view.y+view.height+margin)/size)*size;
+      const desired=new Set();
+
+      for(let cy=minChunkY;cy<=maxChunkY;cy+=size){
+        for(let cx=minChunkX;cx<=maxChunkX;cx+=size){
+          const key=`${cx},${cy}`;
+          const data=this.floorChunkData.get(key);
+          if(!data)continue;
+          desired.add(key);
+          if(!this.floorChunkCache.has(key))this.createFloorChunk(data);
+        }
+      }
+
+      // Keep only nearby chunks in GPU/Canvas memory. They can be regenerated
+      // deterministically if the player later returns to a previously visited area.
+      for(const [key,entry] of this.floorChunkCache){
+        if(desired.has(key))continue;
+        if(entry.image&&!entry.image.destroyed)entry.image.destroy();
+        if(entry.textureKey&&this.textures.exists(entry.textureKey))this.textures.remove(entry.textureKey);
+        this.floorChunkCache.delete(key);
       }
     }
 
     // ---------------------------------------------------------------------
-    // FACTORY OUTER WALL – bounds the decorated yard
+    // FACTORY OUTER WALL – depth-sorted segments that occlude actors
     // ---------------------------------------------------------------------
     drawFactoryBoundary() {
-      const g=this.boundaryGraphics;
-      const h=94;
+      const wallHeight=94;
+      const segmentLength=60;
+      const overlapWorld=1.25;
       const edges=[
-        [[YARD.x,YARD.y],[YARD.x+YARD.w,YARD.y]],
-        [[YARD.x+YARD.w,YARD.y],[YARD.x+YARD.w,YARD.y+YARD.h]],
-        [[YARD.x+YARD.w,YARD.y+YARD.h],[YARD.x,YARD.y+YARD.h]],
-        [[YARD.x,YARD.y+YARD.h],[YARD.x,YARD.y]]
+        {a:{x:YARD.x,y:YARD.y},b:{x:YARD.x+YARD.w,y:YARD.y}},
+        {a:{x:YARD.x+YARD.w,y:YARD.y},b:{x:YARD.x+YARD.w,y:YARD.y+YARD.h}},
+        {a:{x:YARD.x+YARD.w,y:YARD.y+YARD.h},b:{x:YARD.x,y:YARD.y+YARD.h}},
+        {a:{x:YARD.x,y:YARD.y+YARD.h},b:{x:YARD.x,y:YARD.y}}
       ];
-      for(const [[ax,ay],[bx,by]] of edges){
-        const a=this.iso(ax,ay),b=this.iso(bx,by);
-        const topA={x:a.x,y:a.y-h},topB={x:b.x,y:b.y-h};
-        this.addPoly(g,[a,b,topB,topA],0x29353a,1,0x0d1519,3);
-        g.lineStyle(4,0x647276,0.85);g.lineBetween(topA.x,topA.y,topB.x,topB.y);
-        g.lineStyle(3,0xe0b342,0.68);g.lineBetween(a.x,a.y-3,b.x,b.y-3);
-        const len=Math.hypot(b.x-a.x,b.y-a.y),posts=Math.floor(len/105);
-        for(let i=1;i<posts;i++){
-          const t=i/posts,px=Phaser.Math.Linear(a.x,b.x,t),py=Phaser.Math.Linear(a.y,b.y,t);
-          g.fillStyle(0x11191d,1);g.fillRect(px-4,py-h,8,h);
-          g.fillStyle(0x788589,1);g.fillRect(px-2,py-h+4,3,h-8);
+
+      for(const edge of edges){
+        const dx=edge.b.x-edge.a.x,dy=edge.b.y-edge.a.y;
+        const worldLength=Math.hypot(dx,dy);
+        if(worldLength<1)continue;
+        const segmentCount=Math.max(1,Math.ceil(worldLength/segmentLength));
+        const screenA=this.iso(edge.a.x,edge.a.y);
+        const screenB=this.iso(edge.b.x,edge.b.y);
+        const screenLength=Math.hypot(screenB.x-screenA.x,screenB.y-screenA.y);
+        const postCount=Math.max(1,Math.floor(screenLength/105));
+
+        for(let i=0;i<segmentCount;i++){
+          const t0=i/segmentCount,t1=(i+1)/segmentCount;
+          const drawT0=Math.max(0,t0-(i===0?0:overlapWorld/worldLength));
+          const drawT1=Math.min(1,t1+(i===segmentCount-1?0:overlapWorld/worldLength));
+          const worldAt=t=>({x:edge.a.x+dx*t,y:edge.a.y+dy*t});
+          const wa=worldAt(drawT0),wb=worldAt(drawT1);
+          const a=this.iso(wa.x,wa.y),b=this.iso(wb.x,wb.y);
+          const topA={x:a.x,y:a.y-wallHeight},topB={x:b.x,y:b.y-wallHeight};
+          const g=this.add.graphics();
+
+          // Wall face. Adjacent segments overlap slightly to avoid hairline gaps.
+          g.fillStyle(0x29353a,1);
+          g.beginPath();g.moveTo(a.x,a.y);g.lineTo(b.x,b.y);
+          g.lineTo(topB.x,topB.y);g.lineTo(topA.x,topA.y);g.closePath();g.fillPath();
+
+          // Cap, foot and warning stripe; omit side outlines to avoid segment seams.
+          g.lineStyle(4,0x647276,0.85);g.lineBetween(topA.x,topA.y,topB.x,topB.y);
+          g.lineStyle(1.4,0x0d1519,0.75);g.lineBetween(a.x,a.y,b.x,b.y);
+          g.lineStyle(3,0xe0b342,0.58);g.lineBetween(a.x,a.y-3,b.x,b.y-3);
+
+          // Posts are positioned globally along each edge, then drawn by the
+          // segment that owns their floor coordinate.
+          for(let pi=1;pi<postCount;pi++){
+            const t=pi/postCount;
+            const isOwned=t>=t0-1e-7&&(t<t1-1e-7||i===segmentCount-1);
+            if(!isOwned)continue;
+            const wp=worldAt(t),p=this.iso(wp.x,wp.y);
+            g.fillStyle(0x11191d,1);g.fillRect(p.x-4,p.y-wallHeight,8,wallHeight);
+            g.fillStyle(0x788589,1);g.fillRect(p.x-2,p.y-wallHeight+4,3,wallHeight-8);
+          }
+
+          // Each short wall segment participates in the same floor-anchor depth
+          // sort as VISO and other actors. This lets the wall cover VISO when it
+          // is behind the wall, while VISO draws over the wall when in front.
+          const mid=worldAt((t0+t1)*0.5);
+          const entry=this.registerDepth(g,mid.x,mid.y,0);
+          this.outerWallSegments.push({object:g,entry,edgeStart:edge.a,edgeEnd:edge.b,t0,t1});
         }
       }
     }
@@ -946,7 +1925,7 @@
     // ---------------------------------------------------------------------
     // EXTERNAL MACHINE BAY – large assets stay inside its dashed floor-marked zone
     // ---------------------------------------------------------------------
-    drawDashedFloorSegment(aW,bW,dashLength=30,gapLength=20) {
+    drawDashedFloorSegment(aW,bW,dashLength=24,gapLength=18,opacity=0.72) {
       const g=this.floorDecalGraphics;
       const dx=bW.x-aW.x,dy=bW.y-aW.y,len=Math.hypot(dx,dy)||1;
       const ux=dx/len,uy=dy/len;
@@ -954,20 +1933,9 @@
         const end=Math.min(len,start+dashLength);
         const a=this.iso(aW.x+ux*start,aW.y+uy*start);
         const b=this.iso(aW.x+ux*end,aW.y+uy*end);
-        g.lineStyle(4,0x171f22,0.9);g.lineBetween(a.x,a.y+2,b.x,b.y+2);
-        g.lineStyle(2.6,0xe3b43e,1);g.lineBetween(a.x,a.y,b.x,b.y);
+        g.lineStyle(2.8,0x171f22,0.52*opacity);g.lineBetween(a.x,a.y+1.5,b.x,b.y+1.5);
+        g.lineStyle(1.9,0xe3b43e,opacity);g.lineBetween(a.x,a.y,b.x,b.y);
       }
-    }
-
-    drawMachineBay() {
-      const b=this.machineBay;
-      const a={x:b.x,y:b.y},c={x:b.x+b.w,y:b.y},d={x:b.x+b.w,y:b.y+b.h},e={x:b.x,y:b.y+b.h};
-      // The Trim Press / Melt Transfer area is outlined on the floor only.
-      // Unlike room rails, this marking is decorative and never blocks VISO.
-      this.drawDashedFloorSegment(a,c);
-      this.drawDashedFloorSegment(c,d);
-      this.drawDashedFloorSegment(d,e);
-      this.drawDashedFloorSegment(e,a);
     }
 
     // ---------------------------------------------------------------------
@@ -975,44 +1943,84 @@
     // ---------------------------------------------------------------------
     drawFloorDecals() {
       const g=this.floorDecalGraphics;
+      const rng=mulberry32((this.layoutSeed^hashString('factory-wide-floor-decals'))>>>0);
+      const placed=[];
+
+      const isInsideRect=(x,y,r,pad=0)=>
+        x>=r.x-pad&&x<=r.x+r.w+pad&&y>=r.y-pad&&y<=r.y+r.h+pad;
+      const blocked=(x,y)=>{
+        // Avoid drawing decals directly beneath room machines.
+        if(this.obstacles.some(o=>isInsideRect(x,y,o,42)))return true;
+        // Keep the factory floor details clear of large fixed equipment and logistics props.
+        if(this.decorKeepOuts.some(r=>isInsideRect(x,y,r,24)))return true;
+        // Keep floor drains and larger marks away from the production-cell boundary itself.
+        if(this.productionAreas.some(r=>isInsideRect(x,y,r,36)))return true;
+        return false;
+      };
+
       const oil=(x,y,rx,ry)=>{
         const p=this.iso(x,y);
-        g.fillStyle(0x080e11,0.35);g.fillEllipse(p.x+2,p.y+4,rx*2.15,ry*2.1);
-        g.fillStyle(0x111719,0.92);g.fillEllipse(p.x,p.y,rx*2,ry*2);
-        g.fillStyle(0x4d5650,0.42);g.fillEllipse(p.x-rx*.18,p.y-ry*.15,rx*1.1,ry*.65);
-        g.lineStyle(1.2,0x9ca49a,.25);g.strokeEllipse(p.x-rx*.15,p.y-ry*.18,rx*1.25,ry*.7);
+        g.fillStyle(0x080e11,.35);g.fillEllipse(p.x+2,p.y+4,rx*2.15,ry*2.1);
+        g.fillStyle(0x111719,.82);g.fillEllipse(p.x,p.y,rx*2,ry*2);
+        g.fillStyle(0x4d5650,.36);g.fillEllipse(p.x-rx*.18,p.y-ry*.15,rx*1.1,ry*.65);
+        g.lineStyle(1.2,0x9ca49a,.20);g.strokeEllipse(p.x-rx*.15,p.y-ry*.18,rx*1.25,ry*.7);
       };
-      const tool=(x,y,angle=0)=>{
+      const looseTool=(x,y,angle=0)=>{
         const p=this.iso(x,y),len=18,ax=Math.cos(angle),ay=Math.sin(angle);
-        g.lineStyle(4,0x171f23,1);g.lineBetween(p.x-ax*len/2,p.y-ay*len/2,p.x+ax*len/2,p.y+ay*len/2);
-        g.lineStyle(2.2,0x9aa6a5,.95);g.lineBetween(p.x-ax*len/2,p.y-ay*len/2,p.x+ax*len/2,p.y+ay*len/2);
-        g.lineStyle(2.2,0x9aa6a5,.95);g.strokeCircle(p.x+ax*len/2,p.y+ay*len/2,4);
+        g.lineStyle(4,0x171f23,1);
+        g.lineBetween(p.x-ax*len/2,p.y-ay*len/2,p.x+ax*len/2,p.y+ay*len/2);
+        g.lineStyle(2.2,0x9aa6a5,.95);
+        g.lineBetween(p.x-ax*len/2,p.y-ay*len/2,p.x+ax*len/2,p.y+ay*len/2);
+        g.lineStyle(2.2,0x9aa6a5,.95);
+        g.strokeCircle(p.x+ax*len/2,p.y+ay*len/2,4);
         g.fillStyle(0x29353a,1);g.fillCircle(p.x-ax*len/2,p.y-ay*len/2,2.5);
       };
-      const damaged=(x,y,size=34)=>{
-        const p=this.iso(x,y);
-        const pts=[{x:p.x-size,y:p.y-10},{x:p.x+size*.65,y:p.y-size*.45},{x:p.x+size,y:p.y+9},{x:p.x-size*.6,y:p.y+size*.45}];
-        this.addPoly(g,pts,0x1b2529,.95,0x11191d,2);
-        g.lineStyle(2,0x7b888a,.75);g.lineBetween(p.x-size*.55,p.y-2,p.x+size*.55,p.y+2);
-        g.lineStyle(1.4,0x4e5d61,.9);g.lineBetween(p.x-7,p.y-9,p.x+2,p.y+6);g.lineBetween(p.x+2,p.y+6,p.x+13,p.y-1);
-      };
-      // Each room gets a small, seed-stable amount of floor wear.
-      for(const room of this.rooms){
-        const rng=mulberry32((this.layoutSeed^hashString(room.id+'-decals'))>>>0);
-        const count=room.role==='combat'?4:2;
-        for(let i=0;i<count;i++){
-          const u=.18+rng()*.64,v=.18+rng()*.64;
-          const x=room.x+room.w*u,y=room.y+room.h*v;
-          const kind=Math.floor(rng()*3);
-          if(kind===0)oil(x,y,18+rng()*8,8+rng()*4);
-          else if(kind===1)tool(x,y,rng()*Math.PI*2);
-          else damaged(x,y,24+rng()*12);
+
+      // Decoration is sampled only in the room-relative factory envelope.
+      // Candidate points farther than the configured reach from every room or
+      // corridor are discarded, so invisible remote floor regions are never populated.
+      const targetCount=clamp(
+        Math.round(this.rooms.length*6 + this.productionAreas.length*6 + this.factoryAssetAnchors.length*.8),
+        42,92
+      );
+      const minSpacing=138;
+      const spawn=this.factorySpawnBounds;
+      let attempts=0;
+      while(placed.length<targetCount&&attempts<targetCount*55){
+        attempts++;
+        const x=spawn.x+48+rng()*Math.max(1,spawn.w-96);
+        const y=spawn.y+48+rng()*Math.max(1,spawn.h-96);
+        if(!this.isWithinFactoryReach(x,y,FACTORY_DECAL_MAX_REACH))continue;
+        if(blocked(x,y))continue;
+        if(placed.some(p=>Math.hypot(p.x-x,p.y-y)<minSpacing))continue;
+
+        const roll=rng();
+        if(roll<.36){
+          const p=this.iso(x,y),scale=.68+rng()*.58;
+          const decal=new IsoFloorMetalScrap(this,p.x,p.y,scale);
+          this.registerDepth(decal,x,y,-80);
+        }else if(roll<.56){
+          const p=this.iso(x,y),scale=.62+rng()*.52;
+          const decal=new IsoFloorCrack(this,p.x,p.y,scale);
+          this.registerDepth(decal,x,y,-80);
+        }else if(roll<.64){
+          const p=this.iso(x,y),scale=.72+rng()*.42;
+          const decal=new IsoFloorDrain(this,p.x,p.y,scale);
+          this.registerDepth(decal,x,y,-80);
+        }else if(roll<.85){
+          oil(x,y,14+rng()*12,7+rng()*6);
+        }else{
+          looseTool(x,y,rng()*Math.PI*2);
         }
+        placed.push({x,y});
+        this.floorDecalAnchors.push({x,y,radius:30});
       }
+
+      this.floorDecalStats={placed:placed.length,target:targetCount,attempts};
     }
 
     // ---------------------------------------------------------------------
-    // SMALL ROOM MACHINES: max 1.5 x 1.5 floor fields, low profile
+    // ROOM MACHINES: S max 1x1, M max 1.5x1.5, L max 2x2 floor fields
     // ---------------------------------------------------------------------
     weightedVariantOrder(variants) {
       const remaining=variants.slice();
@@ -1037,7 +2045,10 @@
         const pool=ROOM_ASSET_POOLS[placement.pool];
         if(!pool||pool.length===0)return null;
         const asset={...pool[Math.floor(this.propRng()*pool.length)]};
-        if(asset.w>ROOM_PROP_MAX||asset.h>ROOM_PROP_MAX)return null;
+        if(asset.assetArgsMode==='chipState'){asset.assetArgs=[this.propRng()>=0.5];delete asset.assetArgsMode;}
+        else if(asset.assetArgsMode==='palletCount'){asset.assetArgs=[3+Math.floor(this.propRng()*4)];delete asset.assetArgsMode;}
+        const classMax=MACHINE_SIZE_CLASS_WORLD_MAX[asset.sizeClass||'S']||ROOM_PROP_MAX;
+        if(asset.w>ROOM_PROP_MAX||asset.h>ROOM_PROP_MAX||asset.w>classMax||asset.h>classMax)return null;
         const centerX=zone.x+placement.u*zone.w;
         const centerY=zone.y+placement.v*zone.h;
         const item={...asset,x:centerX-asset.w/2,y:centerY-asset.h/2,zoneId:zone.id};
@@ -1062,8 +2073,8 @@
 
     createRoomMachines() {
       const g=this.debugGraphics;
-      // Each room owns normalized machine zones. A weighted variant can fill a zone
-      // with one utility machine, a pair of mini-assets, a control cabinet, or nothing.
+      // Each room owns normalized machine zones. Weighted variants choose utility,
+      // storage/logistics, or compact machine assets, or intentionally leave a zone empty.
       for(const room of this.rooms){
         const center=this.iso(room.x+room.w/2,room.y+room.h/2);
         const roleColor=({start:0x58b8e4,workshop:0x55c98b,boss:0xe06b5b,combat:0xe0b342})[room.role]||0xffffff;
@@ -1119,124 +2130,393 @@
     }
 
     createOutsideWorkshopProps() {
-      const b=this.machineBay;
-      const props=[
-        {name:'PEDESTAL DRILL',x:b.x+35,y:b.y-330,w:70,h:70,height:68,kind:'drill',category:'outside'},
-        {name:'PEDESTAL GRINDER',x:b.x+245,y:b.y-320,w:72,h:68,height:52,kind:'grinder',category:'outside'},
-        {name:'SMALL BANDSAW',x:b.x+35,y:b.y-120,w:92,h:76,height:54,kind:'machine',category:'outside'}
+      // These small S-class logistics assets are scattered across the factory
+      // yard, not clustered only around a production area. They are visual-only:
+      // no individual yellow footprint and no player collision.
+      const blockedRects=[
+        ...this.rooms.map(r=>({x:r.x-90,y:r.y-90,w:r.w+180,h:r.h+180})),
+        ...this.corridors.map(r=>({x:r.x-70,y:r.y-70,w:r.w+140,h:r.h+140})),
+        ...this.productionAreas.map(r=>({x:r.x-120,y:r.y-120,w:r.w+240,h:r.h+240}))
       ];
-      for(const p of props)this.createMachine({...p,accent:0xc9a13f});
+      const isBlocked=(x,y)=>blockedRects.some(r=>
+        x>=r.x&&x<=r.x+r.w&&y>=r.y&&y<=r.y+r.h
+      );
+      const chosen=[];
+      const typeOrder=['ingotPallet','meshBin','chipHopper','palletStack','toolCart'];
+      // Guarantee one of every S-class logistics asset, then add only a few
+      // extras. The compact factory no longer needs dozens of props.
+      const total=7+Math.floor(this.propRng()*4);
+      while(typeOrder.length<total){
+        typeOrder.push(['ingotPallet','meshBin','chipHopper','palletStack','toolCart'][Math.floor(this.propRng()*5)]);
+      }
+      for(let i=typeOrder.length-1;i>0;i--){
+        const j=Math.floor(this.propRng()*(i+1));
+        [typeOrder[i],typeOrder[j]]=[typeOrder[j],typeOrder[i]];
+      }
+
+      for(const assetId of typeOrder){
+        let spot=null;
+        for(let attempt=0;attempt<480;attempt++){
+          const spawn=this.factorySpawnBounds;
+          const x=spawn.x+70+this.propRng()*Math.max(1,spawn.w-140);
+          const y=spawn.y+70+this.propRng()*Math.max(1,spawn.h-140);
+          if(!this.isWithinFactoryReach(x,y,FACTORY_LOGISTICS_MAX_REACH))continue;
+          if(isBlocked(x,y))continue;
+          if(chosen.some(p=>Math.hypot(p.x-x,p.y-y)<175))continue;
+          spot={x,y};break;
+        }
+        if(!spot)continue;
+        chosen.push(spot);
+
+        const config={
+          ingotPallet:{name:'INGOT PALLET'},
+          meshBin:{name:'MESH BIN'},
+          chipHopper:(()=>{const isFull=this.propRng()>.5;return{name:isFull?'CHIP HOPPER – FULL':'CHIP HOPPER – EMPTY',assetArgs:[isFull]};})(),
+          palletStack:{name:'PALLET STACK',assetArgs:[3+Math.floor(this.propRng()*4)]},
+          toolCart:{name:'TOOL CART'}
+        }[assetId];
+        this.createAssetMachine({
+          name:config.name,assetId,sizeClass:'S',scale:1.0,
+          assetArgs:config.assetArgs||[],floorX:spot.x,floorY:spot.y,
+          category:'factory-logistics'
+        });
+      }
+      this.factoryLogisticsCount=chosen.length;
+    }
+
+    drawMachineFootprint(x,y,w,h) {
+      // Muted room-only marker. Its polygon is exactly the same world rectangle
+      // used by the placement solver and the player collision obstacle.
+      const pts=[this.iso(x,y),this.iso(x+w,y),this.iso(x+w,y+h),this.iso(x,y+h)];
+      const g=this.floorDecalGraphics;
+      g.fillStyle(0xd6ad4d,0.012);g.fillPoints(pts,true);
+      g.lineStyle(2.2,0x141b1f,0.28);g.strokePoints(pts,true);
+      g.lineStyle(1.35,0xd4ad50,0.48);g.strokePoints(pts,true);
+    }
+
+    createAssetMachine(o) {
+      const {name,assetId,sizeClass=null,scale=1,category='room',assetArgs=[]}=o;
+      const AssetClass=CUSTOM_MACHINE_CLASSES[assetId];
+      if(!AssetClass)throw new Error(`Unknown custom machine asset: ${assetId}`);
+      const floorPivot=CUSTOM_MACHINE_FLOOR_PIVOTS[assetId]||{x:0,y:0};
+      const visualBounds={...(CUSTOM_MACHINE_VISUAL_BOUNDS[assetId]||{left:-48,right:48,top:-80,bottom:50})};
+      if(assetId==='palletStack'){
+        const count=clamp(Math.round(assetArgs[0]??4),3,6);
+        visualBounds.top=Math.min(visualBounds.top,14-(count-1)*5.5-18);
+      }
+
+      const isRoomAsset=category==='room';
+      let floorX,floorY,visualOrigin,depthX,depthY,placementData,collisionData;
+      if(isRoomAsset){
+        const {x,y,w,h}=o;
+        const maxWorld=MACHINE_SIZE_CLASS_WORLD_MAX[sizeClass];
+        if(!maxWorld||w>maxWorld||h>maxWorld)throw new Error(`${name} exceeds size class ${sizeClass}.`);
+        floorX=x+w/2;floorY=y+h/2;
+        const screen=this.iso(floorX,floorY);
+        this.drawMachineFootprint(x,y,w,h);
+        visualOrigin={x:screen.x-floorPivot.x*scale,y:screen.y-floorPivot.y*scale};
+        depthX=x+w;depthY=y+h;
+        placementData={mode:'room-floor-footprint',widthCells:w/FIELD_SIZE,heightCells:h/FIELD_SIZE,maxWidthCells:MACHINE_SIZE_CLASS_MAX_FIELDS[sizeClass],maxHeightCells:MACHINE_SIZE_CLASS_MAX_FIELDS[sizeClass]};
+        collisionData={mode:'floor-footprint',shape:'axis-aligned-world-rect',widthWorldUnits:w,heightWorldUnits:h,profile:sizeClass};
+        // Placement and collision use precisely the same rectangle.
+        this.obstacles.push({x,y,w,h,name,category,assetId,sizeClass});
+      }else{
+        floorX=o.floorX;floorY=o.floorY;
+        if(!Number.isFinite(floorX)||!Number.isFinite(floorY))throw new Error(`${name} requires a factory floor anchor.`);
+        const screen=this.iso(floorX,floorY);
+        visualOrigin={x:screen.x-floorPivot.x*scale,y:screen.y-floorPivot.y*scale};
+        depthX=floorX;depthY=floorY;
+        placementData={mode:'fixed-factory-placement'};
+        collisionData={mode:'none',reason:'factory-only assets are outside the walkable room footprint system'};
+        this.factoryAssetAnchors.push({assetId,name,floorX,floorY,category});
+        const keepRadius=category==='factory-production'
+          ? ({meltingFurnace:145,trimPress:175,dieCastingMachine:220,cncMill5Axis:185,heatTreatmentFurnace:210}[assetId]||150)
+          : 58;
+        this.decorKeepOuts.push({x:floorX-keepRadius,y:floorY-keepRadius,w:keepRadius*2,h:keepRadius*2});
+      }
+
+      const machine=new AssetClass(this,visualOrigin.x,visualOrigin.y,scale,...assetArgs);
+      machine.setData('assetId',assetId);
+      machine.setData('assetName',name);
+      machine.setData('assetConfig',{
+        category,sizeClass,
+        placement:placementData,
+        visual:{pivot:'floor-footprint-center',localFloorPivot:floorPivot,renderScale:scale,localBounds:visualBounds},
+        collision:collisionData
+      });
+
+      // Depth and occlusion are calculated from the physical floor anchor,
+      // independently of the visual origin and tall overhanging components.
+      const entry=this.registerDepth(machine,depthX,depthY,isRoomAsset?3:4);
+      const left=visualOrigin.x+visualBounds.left*scale;
+      const right=visualOrigin.x+visualBounds.right*scale;
+      const top=visualOrigin.y+visualBounds.top*scale;
+      const bottom=visualOrigin.y+visualBounds.bottom*scale;
+      const depthPoint=this.iso(depthX,depthY);
+      const cachedDepth=DEPTH_BASE+Math.round(depthPoint.y*DEPTH_SCALE)+entry.bias;
+      const screenBounds={left,right,top,bottom};
+      this.occluders.push({
+        object:machine,entry,x:floorX,y:floorY,w:isRoomAsset?o.w:0,h:isRoomAsset?o.h:0,
+        height:Math.max(0,(floorPivot.y-visualBounds.top)*scale),category,assetId,
+        screenBounds,cachedDepth,lastAlpha:1
+      });
+      return machine;
     }
 
     createMachine(o) {
-      const {x,y,w,h,height,name,kind='machine',accent=0x4b91a8,category='room'}=o;
-      const anchor={x:x+w,y:y+h};
-      const p=this.iso(anchor.x,anchor.y);
-      const c=this.add.container(p.x,p.y);
-      const g=this.add.graphics();c.add(g);
-      const local=(wx,wy,z=0)=>{const a=this.iso(wx,wy),b=this.iso(anchor.x,anchor.y);return{x:a.x-b.x,y:a.y-b.y-z};};
-      const poly=(arr,color,alpha=1,line=0x11191d,lw=2)=>this.addPoly(g,arr.map(v=>local(v.x,v.y,v.z||0)),color,alpha,line,lw);
-      const corners=[{x,y,z:0},{x:x+w,y,z:0},{x:x+w,y:y+h,z:0},{x,y:y+h,z:0}];
-      const top=corners.map(v=>({...v,z:height}));
-      const shadow=local(x+w/2,y+h/2,0);g.fillStyle(0x080e11,0.32);g.fillEllipse(shadow.x+3,shadow.y+7,(w+h)*0.48,(w+h)*0.23);
-      // Short plinth and the visible isometric side/front planes.
-      const plinth=corners.map(v=>({...v,z:8}));
-      poly([corners[1],corners[2],plinth[2],plinth[1]],0x151e22,1,0x0c1317,1.5);
-      poly([corners[3],corners[2],plinth[2],plinth[3]],0x202c31,1,0x0c1317,1.5);
-      poly(plinth,0x39464b,1,0x11191d,1.5);
-      const upper=plinth.map(v=>({...v,z:height}));
-      poly([plinth[1],plinth[2],upper[2],upper[1]],0x26343a,1,0x0d1519,2);
-      poly([plinth[3],plinth[2],upper[2],upper[3]],kind==='cabinet'?0x56646a:0x37454b,1,0x0d1519,2);
-      poly(upper,kind==='cabinet'?0x899596:0x66757a,1,0x11191d,2);
-      // Top hatch is aligned with the actual isometric top plane.
-      const hatch=[
-        {x:x+w*0.18,y:y+h*0.18,z:height+1},{x:x+w*0.82,y:y+h*0.18,z:height+1},
-        {x:x+w*0.82,y:y+h*0.52,z:height+1},{x:x+w*0.18,y:y+h*0.52,z:height+1}
-      ];
-      poly(hatch,0x29373d,1,0x1a2429,1);
-      // A sloping control panel on the front plane (not a screen-horizontal overlay).
-      if(kind==='cabinet'||kind==='machine'||kind==='drill'){
-        const px1=x+w*0.27,px2=x+w*0.77,fy=y+h;
-        const zTop=height*0.78,zBottom=Math.max(12,height*0.23);
-        poly([{x:px1,y:fy,z:zTop},{x:px2,y:fy,z:zTop},{x:px2,y:fy,z:zBottom},{x:px1,y:fy,z:zBottom}],0x10191e,1,0x080e11,1.5);
-        poly([{x:px1+5,y:fy,z:zTop-5},{x:px2-5,y:fy,z:zTop-5},{x:px2-5,y:fy,z:zBottom+11},{x:px1+5,y:fy,z:zBottom+11}],0x0c2e40,1,0x52727a,1);
-        for(let i=0;i<3;i++){
-          const t=0.25+i*0.25;const bx=px1+(px2-px1)*t;const q=local(bx,fy,zBottom+5);
-          g.fillStyle(0x12191d,1);g.fillCircle(q.x,q.y,4.2);g.fillStyle(i===0?accent:0x9ba7a6,1);g.fillCircle(q.x,q.y-0.8,2.4);
-        }
-        const a=local(px1+9,fy,zTop-12),b=local(px2-9,fy,zTop-12);
-        g.lineStyle(1.1,accent,0.9);g.lineBetween(a.x,a.y,b.x,b.y);
+      if(!o||!o.assetId){
+        throw new Error(`Room machine placement is missing an assetId: ${o?.name||'unknown'}`);
       }
-      if(kind==='drill'){
-        const q=local(x+w*0.55,y+h*0.35,height+12);g.fillStyle(0x263238,1);g.fillRoundedRect(q.x-5,q.y-30,10,30,2);
-        g.fillStyle(0x879395,1);g.fillRoundedRect(q.x-2,q.y-27,4,25,1);
-        g.fillStyle(0x202a30,1);g.fillRoundedRect(q.x-17,q.y-34,34,8,2);
-      }
-      if(kind==='grinder'){
-        const q=local(x+w*0.5,y+h*0.35,height+8);g.fillStyle(0x1b252a,1);g.fillCircle(q.x,q.y-10,15);
-        g.fillStyle(0x879395,1);g.fillCircle(q.x,q.y-10,10);g.fillStyle(0x303a40,1);g.fillCircle(q.x,q.y-10,4);
-      }
-      if(kind==='bench'){
-        const q=local(x+w*0.5,y+h*0.35,height+4);g.fillStyle(0x1a2429,1);g.fillRect(q.x-20,q.y-10,40,5);
-        g.lineStyle(2,0x202a30,1);g.lineBetween(q.x-15,q.y-6,q.x-15,q.y+10);g.lineBetween(q.x+15,q.y-6,q.x+15,q.y+10);
-      }
-      const labelPos=local(x+w/2,y+h/2,height+12);
-      const label=this.add.text(labelPos.x,labelPos.y,name,{fontFamily:'Arial',fontSize:'7px',fontStyle:'bold',color:'#d7e1df',stroke:'#172329',strokeThickness:3}).setOrigin(0.5);
-      c.add(label);
-      const entry=this.registerDepth(c,anchor.x,anchor.y,2);
-      // Collision uses the complete world-space footprint, not an inset visual box.
-      this.obstacles.push({x,y,w,h,name,category});
-      this.occluders.push({object:c,entry,x,y,w,h,height,category});
-      return c;
+      return this.createAssetMachine(o);
     }
 
     // ---------------------------------------------------------------------
     // EXTERNAL PRODUCTION LINE: conveyor connects machines outside combat rooms
     // ---------------------------------------------------------------------
-    createExternalProductionLine() {
-      const b=this.machineBay;
-      const trim={x:b.x+60,y:b.y+100,w:185,h:155};
-      const melt={x:b.x+440,y:trim.y+trim.h/2-145/2,w:170,h:145};
-      this.createLargeMachine({name:'TRIM PRESS UNIT',...trim,height:112,accent:0xb88a35});
-      this.createLargeMachine({name:'MELT TRANSFER STATION',...melt,height:105,accent:0xc85b2a});
-      this.createConveyor({x1:trim.x+trim.w,y1:trim.y+trim.h/2,x2:melt.x,y2:melt.y+melt.h/2,width:54});
+    createProductionAsset(assetId,name,x,y,scale=1,assetArgs=[]){
+      return this.createAssetMachine({
+        name,assetId,scale,assetArgs,category:'factory-production',floorX:x,floorY:y
+      });
     }
 
-    createLargeMachine(o) {
-      const {x,y,w,h,height,name,accent}=o;
-      const bay=this.machineBay;
-      const margin=28;
-      if(x<bay.x+margin||y<bay.y+margin||x+w>bay.x+bay.w-margin||y+h>bay.y+bay.h-margin){
-        throw new Error(`${name} extends beyond the yellow machine-bay railing.`);
+    createProductionTemplate(area,type,index=1,compact=false){
+      const x=area.x,y=area.y;
+      const vertical=area.orientation==='vertical';
+      // Templates are authored in a 900x580 local layout. Side-mounted cells
+      // swap the two world axes; individual machines retain their own facing.
+      const point=(u,v)=>vertical?{x:x+v,y:y+u}:{x:x+u,y:y+v};
+      const add=(id,name,u,v,scale=1,args=[])=>{
+        const p=point(u,v);
+        return this.createProductionAsset(id,name,p.x,p.y,scale,args);
+      };
+      const conveyor=(u1,v1,u2,v2,width)=>{
+        const a=point(u1,v1),b=point(u2,v2);
+        this.createConveyor({x1:a.x,y1:a.y,x2:b.x,y2:b.y,width});
+      };
+
+      if(type==='dieCasting'){
+        // Three core machines form a compact L-shaped flow; material and scrap
+        // handling occupy one short front-side row instead of a remote second bay.
+        add('meltingFurnace',`MELTING FURNACE ${index}`,170,190,1.0);
+        add('dieCastingMachine',`COLD-CHAMBER DIE CASTING MACHINE ${index}`,650,320,1.5);
+        add('trimPress',`TRIM PRESS ${index}`,430,400,1.2);
+        add('ingotPallet',`INGOT PALLET ${index}`,150,465,1.0);
+        add('meshBin',`MESH BIN ${index}`,420,490,1.0);
+        const full=this.propRng()>.5;
+        add('chipHopper',`CHIP HOPPER ${full?'FULL':'EMPTY'} ${index}`,730,465,1.0,[full]);
+        conveyor(260,205,470,205,38);
+        conveyor(610,270,500,365,36);
+      }else if(type==='cnc'){
+        add('cncMill5Axis',`5-AXIS CNC MILLING MACHINE ${index}`,170,190,1.0);
+        add('horizontalBandSaw',`HORIZONTAL BAND SAW ${index}`,650,190,1.0);
+        add('pillarDrill',`PILLAR DRILL ${index}`,180,425,1.0);
+        add('benchGrinder',`BENCH GRINDER ${index}`,560,425,1.0);
+        const hopperCount=1+Math.floor(this.propRng()*3);
+        const hopperPositions=[[300,485],[500,485],[730,485]];
+        for(let i=0;i<hopperCount;i++){
+          const isFull=this.propRng()>.5;
+          const [hx,hy]=hopperPositions[i];
+          add('chipHopper',`CHIP HOPPER ${isFull?'FULL':'EMPTY'} ${index}-${i+1}`,hx,hy,1.0,[isFull]);
+        }
+        conveyor(280,215,470,215,34);
+      }else if(type==='heatTreatment'){
+        add('heatTreatmentFurnace',`HEAT TREATMENT FURNACE ${index}`,230,280,1.0);
+        add('meltingFurnace',`MELTING FURNACE ${index}`,680,190,1.0);
+        add('ingotPallet',`INGOT PALLET ${index}`,160,465,1.0);
+        add('chipHopper',`CHIP HOPPER FULL ${index}`,440,480,1.0,[true]);
+        add('meshBin',`MESH BIN ${index}`,730,465,1.0);
+        conveyor(330,210,535,210,38);
+      }else if(type==='cncCompact'){
+        // Optional compact CNC support cell for genuine empty pockets between rooms.
+        add('cncMill5Axis',`5-AXIS CNC MILLING CELL ${index}`,160,185,1.0);
+        add('benchGrinder',`BENCH GRINDER ${index}`,420,355,1.0);
+        const isFull=this.propRng()>.5;
+        add('chipHopper',`CHIP HOPPER ${isFull?'FULL':'EMPTY'} ${index}`,520,510,1.0,[isFull]);
+      }else if(type==='heatCompact'){
+        add('heatTreatmentFurnace',`HEAT TREATMENT CELL ${index}`,305,185,1.0);
+        add('ingotPallet',`INGOT PALLET ${index}`,135,455,1.0);
+        add('chipHopper',`CHIP HOPPER FULL ${index}`,335,465,1.0,[true]);
+        add('meshBin',`MESH BIN ${index}`,520,405,1.0);
       }
-      const anchor={x:x+w,y:y+h},screen=this.iso(anchor.x,anchor.y);
-      const c=this.add.container(screen.x,screen.y),g=this.add.graphics();c.add(g);
-      const local=(wx,wy,z=0)=>{const a=this.iso(wx,wy),b=this.iso(anchor.x,anchor.y);return{x:a.x-b.x,y:a.y-b.y-z};};
-      const poly=(pts,color,alpha=1,line=0x10181c,lw=2)=>this.addPoly(g,pts.map(v=>local(v.x,v.y,v.z||0)),color,alpha,line,lw);
-      const base=[{x,y,z:0},{x:x+w,y,z:0},{x:x+w,y:y+h,z:0},{x,y:y+h,z:0}];
-      const raised=base.map(v=>({...v,z:height}));
-      const sh=local(x+w/2,y+h/2);g.fillStyle(0x080e11,0.38);g.fillEllipse(sh.x,sh.y+10,(w+h)*0.53,(w+h)*0.25);
-      poly([base[1],base[2],{...base[2],z:16},{...base[1],z:16}],0x182226,1,0x0b1216,2);
-      poly([base[3],base[2],{...base[2],z:16},{...base[3],z:16}],0x202b30,1,0x0b1216,2);
-      const bottom=base.map(v=>({...v,z:16})),top=bottom.map(v=>({...v,z:height}));
-      poly([bottom[1],bottom[2],top[2],top[1]],0x202c32,1,0x0b1216,3);
-      poly([bottom[3],bottom[2],top[2],top[3]],0x3e4c52,1,0x0b1216,3);
-      poly(top,0x657277,1,0x10181c,3);
-      // Large housing details remain inside the fenced machine bay.
-      const hatch=[{x:x+w*.18,y:y+h*.2,z:height+2},{x:x+w*.82,y:y+h*.2,z:height+2},{x:x+w*.82,y:y+h*.55,z:height+2},{x:x+w*.18,y:y+h*.55,z:height+2}];
-      poly(hatch,0x303c42,1,0x171f24,2);
-      for(let i=0;i<5;i++){
-        const yy=y+h*.24+i*h*.055;const a=local(x+w,yy,height*.5),b=local(x+w,yy+15,height*.5);
-        g.lineStyle(2,0x11191d,0.9);g.lineBetween(a.x,a.y,b.x,b.y);
+      area.type=type;
+      area.label=({dieCasting:'ALUMINIUM DIE CASTING',cnc:'CNC MACHINING',heatTreatment:'HEAT TREATMENT',cncCompact:'CNC SUPPORT CELL',heatCompact:'HEAT TREATMENT CELL'})[type]||type.toUpperCase();
+      area.compact=compact;
+      this.drawProductionArea(area);
+      this.productionAreas.push(area);
+    }
+
+    rectDistance(a,b){
+      const dx=Math.max(0,b.x-(a.x+a.w),a.x-(b.x+b.w));
+      const dy=Math.max(0,b.y-(a.y+a.h),a.y-(b.y+b.h));
+      return Math.hypot(dx,dy);
+    }
+
+    getDistanceToRoomNetwork(x,y){
+      const rects=[...this.rooms,...this.corridors];
+      let best=Infinity;
+      for(const r of rects){
+        const dx=Math.max(r.x-x,0,x-(r.x+r.w));
+        const dy=Math.max(r.y-y,0,y-(r.y+r.h));
+        best=Math.min(best,Math.hypot(dx,dy));
+        if(best===0)break;
       }
-      // A warning stripe follows the isometric front plane.
-      const p1=local(x+w*.12,y+h,height*.17),p2=local(x+w*.88,y+h,height*.17);
-      g.lineStyle(5,0xe1b342,0.95);g.lineBetween(p1.x,p1.y,p2.x,p2.y);
-      const title=local(x+w/2,y+h/2,height+20);
-      const label=this.add.text(title.x,title.y,name,{fontFamily:'Arial',fontSize:'8px',fontStyle:'bold',color:'#e3e8e4',stroke:'#172329',strokeThickness:4}).setOrigin(0.5);c.add(label);
-      this.registerDepth(c,anchor.x,anchor.y,3);
-      this.obstacles.push({x,y,w,h,name,category:'machineBay'});
-      return c;
+      return best;
+    }
+
+    isWithinFactoryReach(x,y,maxDistance=MAX_FACTORY_EXTENSION){
+      return this.getDistanceToRoomNetwork(x,y)<=maxDistance;
+    }
+
+    calculateFinalYardBounds(){
+      const bounds=[...this.rooms,...this.corridors,...this.productionAreas];
+      // Logistics props are visual-only; include their local floor anchors so
+      // the factory boundary never encloses large unused areas for them.
+      for(const a of this.factoryAssetAnchors){
+        const r=a.category==='factory-production'?64:86;
+        bounds.push({x:a.floorX-r,y:a.floorY-r,w:r*2,h:r*2});
+      }
+      for(const d of this.floorDecalAnchors||[]){
+        const r=d.radius||24;
+        bounds.push({x:d.x-r,y:d.y-r,w:r*2,h:r*2});
+      }
+      const minX=Math.min(...bounds.map(b=>b.x));
+      const minY=Math.min(...bounds.map(b=>b.y));
+      const maxX=Math.max(...bounds.map(b=>b.x+b.w));
+      const maxY=Math.max(...bounds.map(b=>b.y+b.h));
+      const pad=DUNGEON_CONFIG.yardPadding;
+      YARD.x=Math.max(this.roomBounds.x-MAX_FACTORY_EXTENSION,minX-pad);
+      YARD.y=Math.max(this.roomBounds.y-MAX_FACTORY_EXTENSION,minY-pad);
+      YARD.w=Math.min(this.roomBounds.x+this.roomBounds.w+MAX_FACTORY_EXTENSION,maxX+pad)-YARD.x;
+      YARD.h=Math.min(this.roomBounds.y+this.roomBounds.h+MAX_FACTORY_EXTENSION,maxY+pad)-YARD.y;
+      this.yardLayoutStats={
+        width:YARD.w,height:YARD.h,area:YARD.w*YARD.h,
+        maxExtensionBlocks:MAX_FACTORY_EXTENSION_BLOCKS,
+        productionAreas:this.productionAreas.length,
+        factoryLogistics:this.factoryAssetAnchors.filter(a=>a.category==='factory-logistics').length
+      };
+    }
+
+    findOuterProductionSlots(areaW=900,areaH=580,gap=20){
+      const b=this.roomBounds;
+      const ext=MAX_FACTORY_EXTENSION-FACTORY_WALL_MARGIN;
+      const safe=0;
+      const candidates=[];
+      const add=(area)=>{
+        if(area.x<b.x-ext+safe||area.y<b.y-ext+safe||
+           area.x+area.w>b.x+b.w+ext-safe||area.y+area.h>b.y+b.h+ext-safe)return;
+        // It must be adjacent to a real room/corridor, not merely to an empty
+        // corner of the rectangular room-layout bounds.
+        const nearest=Math.min(...[...this.rooms,...this.corridors].map(r=>this.rectDistance(area,r)));
+        if(nearest>110)return;
+        const overlaps=(r,pad=24)=>area.x-pad<r.x+r.w&&area.x+area.w+pad>r.x&&
+          area.y-pad<r.y+r.h&&area.y+area.h+pad>r.y;
+        if(this.rooms.some(r=>overlaps(r,20))||this.corridors.some(r=>overlaps(r,20)))return;
+        candidates.push(area);
+      };
+      const stepX=areaW+70;
+      const minTopX=b.x-ext+safe;
+      const maxTopX=b.x+b.w+ext-areaW-safe;
+      for(let x=minTopX;x<=maxTopX;x+=stepX){
+        add({x,y:b.y-gap-areaH,w:areaW,h:areaH,orientation:'horizontal',side:'north'});
+        add({x,y:b.y+b.h+gap,w:areaW,h:areaH,orientation:'horizontal',side:'south'});
+      }
+      // Main production cells stay parallel to the room network's long sides.
+      // Fixed-facing machines are never rotated; smaller support cells may still
+      // appear inside available gaps between rooms below.
+      // Deterministic shuffle before selecting production cells.
+      for(let i=candidates.length-1;i>0;i--){
+        const j=Math.floor(this.propRng()*(i+1));
+        [candidates[i],candidates[j]]=[candidates[j],candidates[i]];
+      }
+      return candidates;
+    }
+
+    findInterRoomProductionSlots(){
+      const meta=this.roomGridMeta;
+      if(!meta)return[];
+      const occupied=meta.occupiedKeys;
+      const candidates=[];
+      const minGX=meta.minGX,maxGX=meta.maxGX,minGY=meta.minGY,maxGY=meta.maxGY;
+      const directions=[[0,-1],[1,0],[0,1],[-1,0]];
+      const areaW=620,areaH=600;
+      const overlaps=(a,b,pad=52)=>a.x-pad<b.x+b.w&&a.x+a.w+pad>b.x&&
+        a.y-pad<b.y+b.h&&a.y+a.h+pad>b.y;
+      for(let gy=minGY+1;gy<maxGY;gy++){
+        for(let gx=minGX+1;gx<maxGX;gx++){
+          if(occupied.has(this.getCellKey(gx,gy)))continue;
+          const neighborCount=directions.reduce((n,[dx,dy])=>n+(occupied.has(this.getCellKey(gx+dx,gy+dy))?1:0),0);
+          if(neighborCount<2)continue;
+          const slotX=meta.baseX+(gx-minGX)*meta.stepX;
+          const slotY=meta.baseY+(gy-minGY)*meta.stepY;
+          const area={
+            x:slotX+(ROOM_WIDTH-areaW)/2,
+            y:slotY+(ROOM_HEIGHT-areaH)/2,
+            w:areaW,h:areaH,orientation:'horizontal',side:'inter-room'
+          };
+          if(this.rooms.some(r=>overlaps(area,r,42)))continue;
+          if(this.corridors.some(r=>overlaps(area,r,42)))continue;
+          if(this.productionAreas.some(r=>overlaps(area,r,48)))continue;
+          candidates.push({...area,gx,gy,neighborCount});
+        }
+      }
+      for(let i=candidates.length-1;i>0;i--){
+        const j=Math.floor(this.propRng()*(i+1));
+        [candidates[i],candidates[j]]=[candidates[j],candidates[i]];
+      }
+      return candidates;
+    }
+
+    createCompactInterRoomProductionAreas(startIndex){
+      const candidates=this.findInterRoomProductionSlots();
+      if(!candidates.length)return 0;
+      let requested=0;
+      if(this.propRng()<.62)requested=1;
+      if(candidates.length>1&&requested&&this.propRng()<.30)requested=2;
+      const types=['cncCompact','heatCompact'];
+      for(let i=0;i<requested&&i<candidates.length;i++){
+        const area=candidates[i];
+        const type=types[Math.floor(this.propRng()*types.length)];
+        this.createProductionTemplate(area,type,startIndex+i,true);
+      }
+      return Math.min(requested,candidates.length);
+    }
+
+    createExternalProductionLine(){
+      this.productionAreas=[];
+      const slots=this.findOuterProductionSlots(900,580,20);
+      const requested=1+Math.floor(this.propRng()*3);
+      const types=['dieCasting','cnc','heatTreatment'];
+      for(let i=types.length-1;i>0;i--){
+        const j=Math.floor(this.propRng()*(i+1));
+        [types[i],types[j]]=[types[j],types[i]];
+      }
+      const chosen=[];
+      for(const slot of slots){
+        if(chosen.length>=requested)break;
+        const conflicts=chosen.some(a=>this.rectDistance(a,slot)<70);
+        if(conflicts)continue;
+        chosen.push(slot);
+      }
+      const mainCount=chosen.length;
+      for(let i=0;i<mainCount;i++){
+        this.createProductionTemplate(chosen[i],types[i%types.length],i+1,false);
+      }
+      const compactCount=this.createCompactInterRoomProductionAreas(mainCount+1);
+      this.productionZoneCount=mainCount+compactCount;
+      this.productionLayoutStats={
+        main:mainCount,compact:compactCount,total:this.productionAreas.length,
+        mainFootprint:{width:900,height:580},maxExtensionBlocks:MAX_FACTORY_EXTENSION_BLOCKS
+      };
+    }
+
+    drawProductionArea(area) {
+      const a={x:area.x,y:area.y},b={x:area.x+area.w,y:area.y};
+      const c={x:area.x+area.w,y:area.y+area.h},d={x:area.x,y:area.y+area.h};
+      const dash=24,gap=18,opacity=.72;
+      this.drawDashedFloorSegment(a,b,dash,gap,opacity);
+      this.drawDashedFloorSegment(b,c,dash,gap,opacity);
+      this.drawDashedFloorSegment(c,d,dash,gap,opacity);
+      this.drawDashedFloorSegment(d,a,dash,gap,opacity);
     }
 
     createConveyor(o) {
@@ -1261,11 +2541,8 @@
         g.lineStyle(2.5,0x202a2e,1);g.lineBetween(a.x,a.y,b.x,b.y);g.lineStyle(1,0xb4bfbd,.7);g.lineBetween(a.x,a.y-1,b.x,b.y-1);
       }
       this.registerDepth(c,anchor.x,anchor.y,4);
-      // Conveyors are physical infrastructure: VISO cannot walk through them.
-      // This test layout uses an axis-aligned belt, so its world-space AABB is exact.
-      const minX=Math.min(...corners.map(p=>p.x)),maxX=Math.max(...corners.map(p=>p.x));
-      const minY=Math.min(...corners.map(p=>p.y)),maxY=Math.max(...corners.map(p=>p.y));
-      this.obstacles.push({x:minX,y:minY,w:maxX-minX,h:maxY-minY,name:'CONVEYOR',category:'infrastructure'});
+      // Factory conveyors are outside the walkable room/corridor network;
+      // they are visual infrastructure and do not add player collision.
       return c;
     }
 
@@ -1283,10 +2560,16 @@
     // Safe spawn areas are logical only. They are intentionally not drawn.
 
     drawGates() {
-      // Gates are drawn separately every frame so they can open after an encounter.
+      // Avoid clearing and rebuilding gate geometry every frame. The compact
+      // signature changes only when a room starts or completes an encounter.
+      const activeRooms=this.rooms.filter(room=>room.state==='active');
+      const signature=activeRooms.map(room=>
+        `${room.id}:${room.openings.map(o=>`${o.side},${o.center},${o.width}`).join(';')}`
+      ).join('|');
+      if(signature===this.lastGateSignature)return;
+      this.lastGateSignature=signature;
       this.gateGraphics.clear();
-      for(const room of this.rooms){
-        if(room.state!=='active')continue;
+      for(const room of activeRooms){
         for(const opening of room.openings){
           const seg=this.openingSegment(room,opening),a=this.iso(seg.a.x,seg.a.y),b=this.iso(seg.b.x,seg.b.y);
           this.gateGraphics.lineStyle(11,0x141d21,1);this.gateGraphics.lineBetween(a.x,a.y-7,b.x,b.y-7);
@@ -1340,7 +2623,11 @@
       g.fillStyle(0x071923,1);g.fillEllipse(-8,-81,8,5);g.fillEllipse(8,-81,8,5);g.fillStyle(0x82ddd5,1);g.fillEllipse(-8,-81,6,3.5);g.fillEllipse(8,-81,6,3.5);
       g.fillStyle(0x15313e,1);g.fillCircle(-8,-81,1.8);g.fillCircle(8,-81,1.8);g.fillStyle(0xe4ffff,1);g.fillCircle(-9,-82,.7);g.fillCircle(7,-82,.7);
       g.lineStyle(1.2,0x69c3c4,1);g.lineBetween(-3,-74,-1,-73);g.lineBetween(-1,-73,3,-74);g.fillStyle(0x1d282c,1);g.fillRoundedRect(-5,-121,10,7,2);g.fillStyle(0x36d477,.22);g.fillCircle(0,-125,7);g.fillStyle(0x36d477,1);g.fillCircle(0,-125,3.7);
-      body.setScale(.88);return c;
+      body.setScale(.88);
+      // Keep the root container fixed at VISO's ground/depth position. Only the
+      // visual body bobs, so the follow camera does not shift the entire floor.
+      this.playerBodyView=body;
+      return c;
     }
 
     createEnemy(room,x,y,index,spawnSize='small',definition=ENEMY_CATALOG[0]) {
@@ -1673,12 +2960,22 @@
       const playerRect={left:pp.x-28,right:pp.x+28,top:pp.y-112,bottom:pp.y+12};
       const playerDepth=DEPTH_BASE+Math.round(pp.y*DEPTH_SCALE)+18;
       for(const o of this.occluders){
-        const corners=[this.iso(o.x,o.y),this.iso(o.x+o.w,o.y),this.iso(o.x+o.w,o.y+o.h),this.iso(o.x,o.y+o.h)];
-        const left=Math.min(...corners.map(p=>p.x))-5,right=Math.max(...corners.map(p=>p.x))+5;
-        const top=Math.min(...corners.map(p=>p.y))-o.height,bottom=Math.max(...corners.map(p=>p.y))+5;
-        const overlaps=playerRect.right>left&&playerRect.left<right&&playerRect.bottom>top&&playerRect.top<bottom;
-        const propDepth=DEPTH_BASE+Math.round(this.iso(o.entry.x,o.entry.y).y*DEPTH_SCALE)+o.entry.bias;
-        o.object.setAlpha(overlaps&&propDepth>playerDepth?0.34:1);
+        // Room machines and storage props keep their full opacity. Their floor
+        // anchors still participate in normal depth sorting; only the fade
+        // safeguard is disabled for this category. Factory production equipment
+        // may still fade when it would otherwise obscure the player.
+        if(o.category==='room'){
+          if(o.lastAlpha!==1){o.object.setAlpha(1);o.lastAlpha=1;}
+          continue;
+        }
+        const b=o.screenBounds;
+        const overlaps=playerRect.right>b.left&&playerRect.left<b.right&&
+          playerRect.bottom>b.top&&playerRect.top<b.bottom;
+        const alpha=overlaps&&o.cachedDepth>playerDepth?0.34:1;
+        if(alpha!==o.lastAlpha){
+          o.object.setAlpha(alpha);
+          o.lastAlpha=alpha;
+        }
       }
     }
 
@@ -1687,7 +2984,7 @@
     // ---------------------------------------------------------------------
     createHud() {
       this.hud=this.add.container(0,0).setScrollFactor(0).setDepth(200000);
-      const title=this.add.text(14,10,'ROBAROGUE  /  PROCEDURAL DUNGEON GENERATOR 0.16.1',{
+      const title=this.add.text(14,10,'ROBAROGUE  /  PROCEDURAL DUNGEON GENERATOR 0.16.7  /  COMPACT FACTORY',{
         fontFamily:'Arial',fontSize:'13px',fontStyle:'bold',color:'#dce7e5',stroke:'#17212b',strokeThickness:4
       });
       const help=this.add.text(14,31,'WASD / ARROWS: MOVE    SPACE: TEST ATTACK    F1: DEBUG    R: SAME SEED    N: NEW SEED    1/2/3: FLOOR PROFILE',{
@@ -1753,21 +3050,17 @@
     refreshHud() {
       const room=this.currentRoom||this.rooms.find(r=>pointInRect(this.player.x,this.player.y,r));
       const roleLabel=room?({start:'START ROOM',workshop:'WORKSHOP',boss:'BOSS ROOM',combat:'COMBAT ROOM'})[room.role]:'FACTORY FLOOR / CONNECTOR';
-      this.areaText.setText(`AREA: ${roleLabel}${room&&room.role==='combat'?' / '+room.templateLabel:''}`);
-      if(room&&room.encounter){
-        this.encounterText.setText(
-          `ROOM: ${room.state.toUpperCase()}  |  ENEMIES: ${room.enemies.length}  |  THREAT: ${room.encounter.spent}/${room.encounter.budget}  |  CLEARED: ${this.completedCombatRooms}`
-        );
-      }else{
-        this.encounterText.setText(
-          `COMBAT ROOMS: ${this.completedCombatRooms}/${this.generatedCombatRoomCount}  |  NEXT THREAT: ${this.getCurrentThreatBudget()}`
-        );
-      }
-      if(this.templateText&&this.layoutStats){
-        this.templateText.setText(
-          `FLOOR: ${this.profile.label}  |  ROOMS: ${this.layoutStats.totalRooms}  |  CORRIDORS: ${this.layoutStats.corridorCount}  |  LOOPS: ${this.layoutStats.loopCount}  |  SEED: ${this.layoutSeed.toString(16).toUpperCase()}`
-        );
-      }
+      const areaValue=`AREA: ${roleLabel}${room&&room.role==='combat'?' / '+room.templateLabel:''}`;
+      const encounterValue=room&&room.encounter
+        ? `ROOM: ${room.state.toUpperCase()}  |  ENEMIES: ${room.enemies.length}  |  THREAT: ${room.encounter.spent}/${room.encounter.budget}  |  CLEARED: ${this.completedCombatRooms}`
+        : `COMBAT ROOMS: ${this.completedCombatRooms}/${this.generatedCombatRoomCount}  |  NEXT THREAT: ${this.getCurrentThreatBudget()}`;
+      const templateValue=this.layoutStats
+        ? `FLOOR: ${this.profile.label}  |  ROOMS: ${this.layoutStats.totalRooms}  |  CORRIDORS: ${this.layoutStats.corridorCount}  |  LOOPS: ${this.layoutStats.loopCount}  |  SEED: ${this.layoutSeed.toString(16).toUpperCase()}`
+        : '';
+
+      if(this.hudCache.area!==areaValue){this.areaText.setText(areaValue);this.hudCache.area=areaValue;}
+      if(this.hudCache.encounter!==encounterValue){this.encounterText.setText(encounterValue);this.hudCache.encounter=encounterValue;}
+      if(this.templateText&&this.hudCache.template!==templateValue){this.templateText.setText(templateValue);this.hudCache.template=templateValue;}
     }
 
     showMessage(text) {
@@ -1812,9 +3105,11 @@
       this.checkRoomEntry();
       this.updateDepth(this.playerDepth,this.player.x,this.player.y);
       const bob=len>0?Math.sin(this.time.now/95)*1.3:Math.sin(this.time.now/420)*.6;
-      this.playerView.y+=bob;
+      if(this.playerBodyView)this.playerBodyView.y=bob;
       this.updateEnemies(dt);
       this.updateOcclusion();
+      this.updateFloorChunkVisibility();
+      // drawGates() is safe to call here: it now redraws only when its signature changes.
       this.drawGates();
       if(this.messageTimer>0){this.messageTimer-=dt;if(this.messageTimer<=0)this.message.setVisible(false);}
       this.refreshHud();
@@ -1828,26 +3123,27 @@
       const heading=panel.querySelector('h2');
       const message=panel.querySelector('p');
       if(heading)heading.textContent='RobaRogue runtime error';
-      if(message)message.textContent=`${event.message||'Unknown error'}${event.lineno?` (line ${event.lineno})`:''}. Please send this message to the developer.`;
+      const source=event.filename?` Source: ${event.filename}`:'';
+      if(message)message.textContent=`${event.message||'Unknown error'}${event.lineno?` (line ${event.lineno})`:''}.${source} Please send this message to the developer.`;
     }
   });
 
-  if(typeof Phaser==='undefined'){document.getElementById('load-error').style.display='block';return;}
+  if(typeof Phaser==='undefined'){
+    const panel=document.getElementById('load-error');
+    panel.style.display='block';
+    panel.querySelector('h2').textContent='Phaser could not be loaded';
+    panel.querySelector('p').textContent='All configured Phaser CDN sources failed. Check the connection and reload the page.';
+    return;
+  }
   const config={
     type:Phaser.AUTO,parent:'game',width:VIEW_W,height:VIEW_H,backgroundColor:'#172127',
     scale:{mode:Phaser.Scale.RESIZE,autoCenter:Phaser.Scale.CENTER_BOTH},
     render:{antialias:true,pixelArt:false,roundPixels:false},scene:[EnvironmentScene]
   };
+  // Phaser.Scale.RESIZE already observes the parent/window size. Do not call
+  // game.scale.resize()/refresh() manually immediately after construction:
+  // the Scale Manager may not have its canvas initialized yet on first boot.
   const game=new Phaser.Game(config);
-  const syncViewport=()=>{
-    const width=Math.max(1,Math.round(window.visualViewport?.width||window.innerWidth));
-    const height=Math.max(1,Math.round(window.visualViewport?.height||window.innerHeight));
-    game.scale.resize(width,height);game.scale.refresh();
-  };
-  window.addEventListener('resize',syncViewport,{passive:true});
-  window.addEventListener('orientationchange',()=>{requestAnimationFrame(()=>requestAnimationFrame(syncViewport));setTimeout(syncViewport,250);},{passive:true});
-  if(window.visualViewport)window.visualViewport.addEventListener('resize',syncViewport,{passive:true});
-  requestAnimationFrame(syncViewport);
 })();
 </script>
 </body>
